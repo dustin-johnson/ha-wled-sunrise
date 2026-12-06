@@ -1,99 +1,201 @@
-from typing import ClassVar
-from unittest.mock import patch
+"""Tests for the integration: flows, entities, the start action, repairs and diagnostics."""
+
+import asyncio
+from collections.abc import Iterator
+from typing import Any, ClassVar
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.wled_sunrise import async_remove_config_entry_device
 from custom_components.wled_sunrise.const import DEFAULT_CALIBRATION, DOMAIN
-from custom_components.wled_sunrise.model import Segment
-from custom_components.wled_sunrise.wled import WledError, WledNotLive, WledUnsupported
+from custom_components.wled_sunrise.model import Params, Segment
+from custom_components.wled_sunrise.player import Outcome, RunSpec
+from custom_components.wled_sunrise.wled import (
+    Problem,
+    WledClient,
+    WledError,
+    WledNotLive,
+)
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.device_registry import format_mac
 
-INFO = {"name": "Bedroom", "mac": "aabbccddeeff", "leds": {"lc": 3, "rgbw": True}}
+INFO = {
+    "name": "Bedroom",
+    "mac": "aabbccddeeff",
+    "ip": "192.0.2.7",
+    "leds": {"lc": 3, "rgbw": True},
+}
 UNIQUE_ID = "aa:bb:cc:dd:ee:ff"
 HOST = "192.0.2.7"
 CALIBRATION = {"lux_red": 1, "lux_green": 2, "lux_blue": 3, "lux_white": 4}
-ENTITIES = {
-    "switch.bedroom_sunrise": "off",
-    "number.bedroom_sunrise_duration": "15.0",
-    "number.bedroom_sunrise_peak_brightness": "100.0",
-    "sensor.bedroom_sunrise_progress": "unknown",
-    "button.bedroom_sunrise_preview": "unknown",
+SWITCH = "switch.bedroom_sunrise"
+PROGRESS = "sensor.bedroom_sunrise_progress"
+OUTCOME = "sensor.bedroom_sunrise_last_outcome"
+ENTITIES = {  # entity_id: unique_id key, name, initial state
+    SWITCH: ("sunrise", "Bedroom Sunrise", "off"),
+    "button.bedroom_sunrise_preview": ("preview", "Bedroom Sunrise Preview", "unknown"),
+    "number.bedroom_sunrise_duration": ("duration", "Bedroom Sunrise Duration", "15.0"),
+    "number.bedroom_sunrise_peak_brightness": (
+        "peak",
+        "Bedroom Sunrise Peak brightness",
+        "100.0",
+    ),
+    PROGRESS: ("progress", "Bedroom Sunrise Progress", "unknown"),
+    OUTCOME: ("last_outcome", "Bedroom Sunrise Last outcome", "unknown"),
 }
-
-pytestmark = pytest.mark.usefixtures("auto_enable_custom_integrations")
 
 
 class FakeRun:
-    runs: ClassVar[list["FakeRun"]] = []
+    """Stands in for Playback; the test decides how it ends."""
 
-    def __init__(self, host, animate, spec, **kw):
-        self.host, self.animate, self.spec = host, animate, spec
-        self.on_progress = self.on_done = None
+    runs: ClassVar[list[FakeRun]] = []
+
+    def __init__(
+        self, client: WledClient, animate: Any, spec: RunSpec, **kw: Any
+    ) -> None:
+        """Record what the coordinator asked for."""
+        self.client, self.animate, self.spec, self.kw = client, animate, spec, kw
         self.live_confirmed = True
+        self.ended: asyncio.Future[Outcome] = asyncio.get_running_loop().create_future()
         FakeRun.runs.append(self)
 
     @property
-    def params(self):
-        return self.animate([Segment(0, 4)]).prm
+    def params(self) -> Params:
+        """The sunrise's parameters."""
+        params: Params = self.animate([Segment(0, 4)]).prm
+        return params
 
-    def start(self):
-        pass
+    def progress(self, p: float) -> None:
+        """Report progress, as Playback does."""
+        self.kw["on_progress"](p)
 
-    def stop(self):
-        self.on_done("stopped", None)
+    def end(self, outcome: Outcome | BaseException) -> None:
+        """End the run with an outcome or an exception."""
+        if isinstance(outcome, BaseException):
+            self.ended.set_exception(outcome)
+        else:
+            self.ended.set_result(outcome)
 
-    def join(self, timeout=None):
-        pass
+    def stop(self) -> None:
+        """End as stopped."""
+        if not self.ended.done():
+            self.end(Outcome.STOPPED)
+
+    async def run(self) -> Outcome:
+        """Wait for the test to end the run."""
+        return await self.ended
 
 
 @pytest.fixture(autouse=True)
-def runs():
+def runs() -> Iterator[list[FakeRun]]:
+    """Every playback the coordinator started."""
     FakeRun.runs = []
-    with patch("custom_components.wled_sunrise.controller.Playback", FakeRun):
+    with patch("custom_components.wled_sunrise.coordinator.Playback", FakeRun):
         yield FakeRun.runs
 
 
-def add_wled(hass: HomeAssistant, unique_id: str = "aabbccddeeff", host: str = HOST) -> MockConfigEntry:
-    wled = MockConfigEntry(domain="wled", unique_id=unique_id, title="Bedroom", data={"host": host})
+@pytest.fixture(autouse=True)
+def probe() -> Iterator[AsyncMock]:
+    """The device check, shared by the flow, setup, each start and diagnostics."""
+    mock = AsyncMock(return_value=(INFO, {}, set()))
+    with (
+        patch("custom_components.wled_sunrise.config_flow.probe", mock),
+        patch("custom_components.wled_sunrise.coordinator.probe", mock),
+        patch("custom_components.wled_sunrise.diagnostics.probe", mock),
+    ):
+        yield mock
+
+
+def add_wled(
+    hass: HomeAssistant, unique_id: str = "aabbccddeeff", host: str = HOST
+) -> MockConfigEntry:
+    """A light in the WLED integration, with its device."""
+    wled = MockConfigEntry(
+        domain="wled", unique_id=unique_id, title="Bedroom", data={"host": host}
+    )
     wled.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(config_entry_id=wled.entry_id, name="Bedroom", manufacturer="WLED",
-                                           identifiers={("wled", unique_id)},
-                                           connections={(dr.CONNECTION_NETWORK_MAC, format_mac(unique_id))})
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=wled.entry_id,
+        name="Bedroom",
+        manufacturer="WLED",
+        identifiers={("wled", unique_id)},
+        connections={(dr.CONNECTION_NETWORK_MAC, format_mac(unique_id))},
+    )
     return wled
 
 
 def sunrise_entry(hass: HomeAssistant) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, version=2, unique_id=UNIQUE_ID, title="Bedroom", data={},
-                            options={"calibration": DEFAULT_CALIBRATION})
+    """A WLED Sunrise entry, not yet set up."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        entry_id="01KSUNRISE0000000000000000",
+        unique_id=UNIQUE_ID,
+        title="Bedroom",
+        data={},
+        options={"calibration": DEFAULT_CALIBRATION},
+    )
     entry.add_to_hass(hass)
     return entry
 
 
 async def setup_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Set up WLED Sunrise on the WLED light."""
     add_wled(hass)
     entry = sunrise_entry(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
     return entry
 
 
-async def press_preview(hass: HomeAssistant) -> None:
-    await hass.services.async_call("button", "press", {"entity_id": "button.bedroom_sunrise_preview"}, blocking=True)
+async def call(
+    hass: HomeAssistant, domain: str, service: str, entity_id: str, **data: Any
+) -> None:
+    """Call an action on an entity and wait for it."""
+    await hass.services.async_call(
+        domain, service, {"entity_id": entity_id, **data}, blocking=True
+    )
 
 
-async def test_flow(hass: HomeAssistant) -> None:
+async def end(
+    hass: HomeAssistant, run: FakeRun, outcome: Outcome | BaseException
+) -> None:
+    """End a run and let the coordinator see it."""
+    run.end(outcome)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def state(hass: HomeAssistant, entity_id: str) -> str:
+    """An entity's state."""
+    current = hass.states.get(entity_id)
+    assert current is not None
+    return current.state
+
+
+async def test_flow(hass: HomeAssistant, probe: AsyncMock) -> None:
+    """Picking a WLED light creates an entry keyed by its MAC."""
     wled = add_wled(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     assert result["type"] is FlowResultType.FORM
-    with patch("custom_components.wled_sunrise.config_flow.probe", return_value=(INFO, {}, [])) as probe:
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"wled_entry": wled.entry_id})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wled_entry": wled.entry_id}
+    )
     assert probe.call_args.args[0].host == HOST
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Bedroom"
@@ -102,169 +204,331 @@ async def test_flow(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == UNIQUE_ID
 
 
-async def test_flow_with_warnings(hass: HomeAssistant) -> None:
-    wled = add_wled(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with patch("custom_components.wled_sunrise.config_flow.probe", return_value=(INFO, {}, ["fix this"])):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"wled_entry": wled.entry_id})
-    assert result["type"] is FlowResultType.FORM and result["step_id"] == "warnings"
-    assert "fix this" in result["description_placeholders"]["warnings"]
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
 async def test_flow_needs_the_wled_integration(hass: HomeAssistant) -> None:
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    """Without a WLED light there's nothing to pick."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_wled"
 
 
-@pytest.mark.parametrize(("side_effect", "error"), [
-    (WledError("x"), "cannot_connect"), (WledUnsupported("no white"), "unsupported")])
-async def test_flow_errors(hass: HomeAssistant, side_effect, error) -> None:
+async def test_flow_wled_entry_gone(hass: HomeAssistant) -> None:
+    """A WLED entry deleted while the form is open can't be reached."""
+    add_wled(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wled_entry": "deleted"}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"),
+    [
+        (WledError("x"), "cannot_connect"),
+        ((INFO, {}, {Problem.NO_WHITE}), "no_white"),
+        ((INFO, {}, {Problem.REALTIME_OFF, Problem.AUTO_WHITE}), "realtime_off"),
+    ],
+)
+async def test_flow_errors(
+    hass: HomeAssistant, probe: AsyncMock, outcome: Any, error: str
+) -> None:
+    """A light that can't show the sunrise is refused until it's fixed; other settings don't block."""
     wled = add_wled(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with patch("custom_components.wled_sunrise.config_flow.probe", side_effect=side_effect):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"wled_entry": wled.entry_id})
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    if isinstance(outcome, Exception):
+        probe.side_effect = outcome
+    else:
+        probe.return_value = outcome
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wled_entry": wled.entry_id}
+    )
     assert result["errors"] == {"base": error}
-    with patch("custom_components.wled_sunrise.config_flow.probe", return_value=(INFO, {}, [])):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"wled_entry": wled.entry_id})
+    probe.side_effect, probe.return_value = None, (INFO, {}, {Problem.AUTO_WHITE})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wled_entry": wled.entry_id}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_flow_already_configured(hass: HomeAssistant) -> None:
+    """Each light is set up once."""
     await setup_entry(hass)
     [wled] = hass.config_entries.async_entries("wled")
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with patch("custom_components.wled_sunrise.config_flow.probe", return_value=(INFO, {}, [])):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"wled_entry": wled.entry_id})
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"wled_entry": wled.entry_id}
+    )
+    assert (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] == "already_configured"
+    )
 
 
-async def test_options_flow(hass: HomeAssistant) -> None:
+async def test_options_flow_reloads(hass: HomeAssistant) -> None:
+    """New calibration takes effect through a reload."""
     entry = await setup_entry(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"calibration": CALIBRATION})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"calibration": CALIBRATION}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.runtime_data.weights == (1, 2, 3, 4)
 
 
-async def test_entities_and_device(hass: HomeAssistant) -> None:
+async def test_entities_and_device(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """One device per light, named after it, with its entities."""
     entry = await setup_entry(hass)
-    for entity_id, state in ENTITIES.items():
-        assert hass.states.get(entity_id).state == state, entity_id
-    assert hass.states.get("switch.bedroom_sunrise").name == "Bedroom Sunrise"
-    assert hass.states.get("number.bedroom_sunrise_duration").name == "Bedroom Sunrise Duration"
-    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == len(ENTITIES)
     [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-    assert {e.device_id for e in entities} == {device.id}
-    assert device.identifiers == {(DOMAIN, UNIQUE_ID)} and device.name == "Bedroom Sunrise"
+    assert device.identifiers == {(DOMAIN, UNIQUE_ID)}
+    assert device.name == "Bedroom Sunrise"
+    entries = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    assert {e.entity_id: e.unique_id for e in entries} == {
+        entity_id: f"{UNIQUE_ID}_{key}" for entity_id, (key, _, _) in ENTITIES.items()
+    }
+    assert {e.device_id for e in entries} == {device.id}
+    for entity_id, (_, name, value) in ENTITIES.items():
+        current = hass.states.get(entity_id)
+        assert current is not None
+        assert (current.name, current.state) == (name, value)
+    categories = {e.entity_id: e.entity_category for e in entries if e.entity_category}
+    assert categories == {
+        "number.bedroom_sunrise_duration": EntityCategory.CONFIG,
+        "number.bedroom_sunrise_peak_brightness": EntityCategory.CONFIG,
+        OUTCOME: EntityCategory.DIAGNOSTIC,
+    }
+    duration = hass.states.get("number.bedroom_sunrise_duration")
+    assert duration is not None
+    assert duration.attributes["device_class"] == "duration"
+    assert duration.attributes["unit_of_measurement"] == "min"
+    outcome = hass.states.get(OUTCOME)
+    assert outcome is not None
+    assert outcome.attributes["device_class"] == "enum"
+    assert outcome.attributes["options"] == list(Outcome)
 
 
 async def test_only_stale_devices_can_be_deleted(hass: HomeAssistant) -> None:
+    """The current device stays; any other of the entry's devices can go."""
     entry = await setup_entry(hass)
     devices = dr.async_get(hass)
     [current] = dr.async_entries_for_config_entry(devices, entry.entry_id)
-    stale = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, "old")})
+    stale = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "old")}
+    )
     assert await async_remove_config_entry_device(hass, entry, stale)
     assert not await async_remove_config_entry_device(hass, entry, current)
 
 
-async def test_switch_services_and_preview(hass: HomeAssistant, runs) -> None:
-    entry = await setup_entry(hass)
-    await hass.services.async_call("number", "set_value", {"entity_id": "number.bedroom_sunrise_duration", "value": 20},
-                                   blocking=True)
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.bedroom_sunrise"}, blocking=True)
+async def test_switch_and_settings(hass: HomeAssistant, runs: list[FakeRun]) -> None:
+    """The switch plays a sunrise with the device's settings and stops it."""
+    await setup_entry(hass)
+    await call(hass, "number", "set_value", "number.bedroom_sunrise_duration", value=20)
+    await call(hass, "switch", "turn_on", SWITCH)
     [run] = runs
-    assert run.host == HOST
-    assert run.spec.duration_s == 20 * 60 and run.spec.hold_s is None and run.params.peak == 1.0
-    assert run.params.weights == tuple(DEFAULT_CALIBRATION.values())
-    assert hass.states.get("switch.bedroom_sunrise").state == "on"
-    run.on_progress(0.5)
-    await hass.async_block_till_done()
-    assert hass.states.get("sensor.bedroom_sunrise_progress").state == "50.0"
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(DOMAIN, "start", {"config_entry_id": entry.entry_id}, blocking=True)
-    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.bedroom_sunrise"}, blocking=True)
-    await hass.async_block_till_done()
-    assert hass.states.get("switch.bedroom_sunrise").state == "off"
-    assert hass.states.get("sensor.bedroom_sunrise_progress").attributes["last_outcome"] == "stopped"
+    assert run.client.host == HOST
+    assert run.spec == RunSpec(duration_s=20 * 60)
+    assert run.params.peak == 1.0 and run.params.weights == tuple(
+        DEFAULT_CALIBRATION.values()
+    )
+    assert state(hass, SWITCH) == "on" and state(hass, PROGRESS) == "0.0"
+    run.progress(0.5)
+    assert state(hass, PROGRESS) == "50.0"
+    await call(hass, "switch", "turn_on", SWITCH)
+    assert len(runs) == 1
+    with pytest.raises(HomeAssistantError, match="already running"):
+        await call(hass, "button", "press", "button.bedroom_sunrise_preview")
+    await call(hass, "switch", "turn_off", SWITCH)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert state(hass, SWITCH) == "off" and state(hass, PROGRESS) == "unknown"
+    assert state(hass, OUTCOME) == "stopped"
 
-    await hass.services.async_call(DOMAIN, "start", {"config_entry_id": entry.entry_id, "duration": 5, "peak": 50},
-                                   blocking=True)
+
+async def test_start_action(hass: HomeAssistant, runs: list[FakeRun]) -> None:
+    """wled_sunrise.start takes minutes and percent, defaulting to the device's settings."""
+    await setup_entry(hass)
+    await call(hass, DOMAIN, "start", SWITCH, duration=5, peak=50)
     assert runs[-1].spec.duration_s == 300 and runs[-1].params.peak == 0.5
-    await hass.services.async_call(DOMAIN, "stop", {"config_entry_id": entry.entry_id}, blocking=True)
-    await hass.async_block_till_done()
-
-    await press_preview(hass)
-    assert runs[-1].spec.duration_s == 60 and runs[-1].spec.hold_s == 5
-    runs[-1].on_done("completed", None)
-    await hass.async_block_till_done()
-    assert hass.states.get("sensor.bedroom_sunrise_progress").attributes["last_outcome"] == "completed"
+    await end(hass, runs[-1], Outcome.COMPLETED)
+    assert state(hass, OUTCOME) == "completed"
+    await call(hass, DOMAIN, "start", SWITCH)
+    assert runs[-1].spec.duration_s == 15 * 60 and runs[-1].params.peak == 1.0
 
 
-async def test_services_need_a_loaded_entry(hass: HomeAssistant) -> None:
+async def test_preview(hass: HomeAssistant, runs: list[FakeRun]) -> None:
+    """Preview plays a one-minute sunrise, holds it, then restores the light."""
+    await setup_entry(hass)
+    await call(hass, "button", "press", "button.bedroom_sunrise_preview")
+    assert runs[-1].spec == RunSpec(duration_s=60, hold_s=5)
+
+
+@pytest.mark.parametrize("failure", [WledError("gone"), RuntimeError("bug")])
+async def test_run_fails(
+    hass: HomeAssistant, runs: list[FakeRun], failure: Exception
+) -> None:
+    """A failed run ends as an error and frees the light."""
     entry = await setup_entry(hass)
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    for service in ("start", "stop"):
-        with pytest.raises(ServiceValidationError):
-            await hass.services.async_call(DOMAIN, service, {"config_entry_id": entry.entry_id}, blocking=True)
+    await call(hass, DOMAIN, "start", SWITCH)
+    await end(hass, runs[-1], failure)
+    assert state(hass, OUTCOME) == "error" and state(hass, SWITCH) == "off"
+    assert entry.runtime_data.last_error == (
+        "gone" if isinstance(failure, WledError) else None
+    )
 
 
-async def test_unload_stops_the_run(hass: HomeAssistant) -> None:
+async def test_start_checks_the_light(
+    hass: HomeAssistant, probe: AsyncMock, runs: list[FakeRun]
+) -> None:
+    """Each start checks the light: unreachable or unable fails, and settings become repairs."""
     entry = await setup_entry(hass)
-    controller = entry.runtime_data
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.bedroom_sunrise"}, blocking=True)
-    assert controller.running
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.NOT_LOADED
-    assert not controller.running
+    issues = ir.async_get(hass)
+    probe.side_effect = WledError("down")
+    with pytest.raises(
+        HomeAssistantError, match="Could not reach the WLED device at 192.0.2.7"
+    ):
+        await call(hass, DOMAIN, "start", SWITCH)
+    probe.side_effect, probe.return_value = (
+        None,
+        (INFO, {}, {Problem.REALTIME_OFF, Problem.GAMMA_APPLIED}),
+    )
+    with pytest.raises(HomeAssistantError, match="Receive UDP realtime is off"):
+        await call(hass, DOMAIN, "start", SWITCH)
+    assert runs == []
+    realtime = issues.async_get_issue(DOMAIN, f"realtime_off_{entry.entry_id}")
+    gamma = issues.async_get_issue(DOMAIN, f"gamma_applied_{entry.entry_id}")
+    assert realtime is not None and realtime.severity is ir.IssueSeverity.ERROR
+    assert gamma is not None and gamma.severity is ir.IssueSeverity.WARNING
+    probe.return_value = (INFO, {}, {Problem.GAMMA_APPLIED})
+    await call(hass, DOMAIN, "start", SWITCH)
+    assert len(runs) == 1
+    assert issues.async_get_issue(DOMAIN, f"realtime_off_{entry.entry_id}") is None
+    assert issues.async_get_issue(DOMAIN, f"gamma_applied_{entry.entry_id}") is not None
 
 
-async def test_blocked_stream_raises_a_repair(hass: HomeAssistant, runs) -> None:
+async def test_setup_checks_the_light(hass: HomeAssistant, probe: AsyncMock) -> None:
+    """Setup retries an unreachable light, refuses one without white, and raises repairs."""
+    add_wled(hass)
+    entry = sunrise_entry(hass)
+    probe.side_effect = WledError("down")
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    probe.side_effect, probe.return_value = None, (INFO, {}, {Problem.NO_WHITE})
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    probe.return_value = (INFO, {}, {Problem.MAIN_SEGMENT_ONLY})
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert (
+        ir.async_get(hass).async_get_issue(
+            DOMAIN, f"main_segment_only_{entry.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_blocked_stream_raises_a_repair(
+    hass: HomeAssistant, runs: list[FakeRun]
+) -> None:
+    """A stream that never arrives raises a repair, cleared by one that does, and by removing the entry."""
     entry = await setup_entry(hass)
     issues = ir.async_get(hass)
     issue_id = f"stream_blocked_{entry.entry_id}"
-    await press_preview(hass)
+    await call(hass, DOMAIN, "start", SWITCH)
     runs[-1].live_confirmed = False
-    runs[-1].on_done("error", WledNotLive("blocked"))
-    await hass.async_block_till_done()
-    assert issues.async_get_issue(DOMAIN, issue_id).translation_placeholders == {"name": "Bedroom", "host": HOST}
-    attrs = hass.states.get("sensor.bedroom_sunrise_progress").attributes
-    assert attrs["last_outcome"] == "error" and attrs["last_error"] == "blocked"
+    await end(hass, runs[-1], WledNotLive("blocked"))
+    issue = issues.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and issue.translation_placeholders == {
+        "name": "Bedroom",
+        "host": HOST,
+    }
+    assert (
+        state(hass, OUTCOME) == "error" and entry.runtime_data.last_error == "blocked"
+    )
 
-    await press_preview(hass)
-    runs[-1].on_done("completed", None)
-    await hass.async_block_till_done()
+    await call(hass, DOMAIN, "start", SWITCH)
+    await end(hass, runs[-1], Outcome.COMPLETED)
     assert issues.async_get_issue(DOMAIN, issue_id) is None
 
-    await press_preview(hass)
+    await call(hass, DOMAIN, "start", SWITCH)
     runs[-1].live_confirmed = False
-    runs[-1].on_done("error", WledNotLive("blocked"))
-    await hass.async_block_till_done()
-    assert await hass.config_entries.async_remove(entry.entry_id)
+    await end(hass, runs[-1], WledNotLive("blocked"))
+    await hass.config_entries.async_remove(entry.entry_id)
     assert issues.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_follows_the_wled_integration(hass: HomeAssistant, runs) -> None:
+async def test_unload_cancels_the_run(hass: HomeAssistant, runs: list[FakeRun]) -> None:
+    """Unloading cancels the running sunrise, which restores the light."""
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data
+    await call(hass, "switch", "turn_on", SWITCH)
+    assert coordinator.running
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert runs[-1].ended.cancelled() and not coordinator.running
+
+
+async def test_follows_the_wled_integration(
+    hass: HomeAssistant, runs: list[FakeRun]
+) -> None:
+    """The light is found by MAC in the WLED integration, at whatever address it has now."""
     entry = sunrise_entry(hass)
-    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
     add_wled(hass, unique_id="AABBCCDDEEFF", host="wled-new.local")
     add_wled(hass, unique_id="001122334455", host="someone-else.local")
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await press_preview(hass)
-    assert runs[-1].host == "wled-new.local"
+    await hass.config_entries.async_reload(entry.entry_id)
+    await call(hass, DOMAIN, "start", SWITCH)
+    assert runs[-1].client.host == "wled-new.local"
 
 
-async def test_wled_gone_while_loaded(hass: HomeAssistant, runs) -> None:
+async def test_wled_gone_while_loaded(hass: HomeAssistant, runs: list[FakeRun]) -> None:
+    """A light that left the WLED integration can't start."""
     await setup_entry(hass)
     [wled] = hass.config_entries.async_entries("wled")
     hass.config_entries.async_update_entry(wled, unique_id="001122334455")
-    with pytest.raises(HomeAssistantError):
-        await press_preview(hass)
+    with pytest.raises(HomeAssistantError, match="isn't in the WLED integration"):
+        await call(hass, DOMAIN, "start", SWITCH)
     assert runs == []
+
+
+async def test_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    probe: AsyncMock,
+) -> None:
+    """Diagnostics show the settings, the last run and the light's report, without its address."""
+    entry = await setup_entry(hass)
+    probe.return_value = (
+        INFO,
+        {"if": {"live": {"en": True, "mso": True}}},
+        {Problem.MAIN_SEGMENT_ONLY},
+    )
+    assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {
+        "options": {"calibration": DEFAULT_CALIBRATION},
+        "settings": {"duration_min": 15.0, "peak_pct": 100.0},
+        "state": {"progress": None, "last_outcome": None},
+        "running": False,
+        "last_error": None,
+        "device": {
+            "info": {**INFO, "ip": "**REDACTED**", "mac": "**REDACTED**"},
+            "realtime": {"en": True, "mso": True},
+            "problems": ["main_segment_only"],
+        },
+    }
+    probe.side_effect = WledError("down")
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert result["device"] == {"error": "down"}
+    [wled] = hass.config_entries.async_entries("wled")
+    hass.config_entries.async_update_entry(wled, unique_id="001122334455")
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert result["device"] == {"error": "not in the WLED integration"}

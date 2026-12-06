@@ -8,14 +8,22 @@
       "peak": { "default": "mdi:brightness-percent" }
     },
     "sensor": {
-      "progress": { "default": "mdi:progress-clock" }
+      "progress": { "default": "mdi:progress-clock" },
+      "last_outcome": {
+        "default": "mdi:flag-checkered",
+        "state": {
+          "completed": "mdi:check-circle-outline",
+          "stopped": "mdi:stop-circle-outline",
+          "interrupted": "mdi:hand-back-left-outline",
+          "error": "mdi:alert-circle-outline"
+        }
+      }
     },
     "switch": {
       "sunrise": { "default": "mdi:weather-sunset-up" }
     }
   },
   "services": {
-    "start": { "service": "mdi:weather-sunset-up" },
-    "stop": { "service": "mdi:stop" }
+    "start": { "service": "mdi:weather-sunset-up" }
   }
 }

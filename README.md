@@ -31,7 +31,7 @@ is below.
 
 ## Requirements
 
-- Home Assistant 2025.3 or newer.
+- Home Assistant 2026.12 or newer.
 - The light set up in Home Assistant's **WLED** integration. This integration takes the controller's address
   from it, matching by MAC address.
 - A WLED controller driving an RGBW strip. This was built on WLED 16 with a QuinLED Dig-Quad driving two
@@ -51,9 +51,10 @@ restart Home Assistant.
 
 **Manual.** Copy `custom_components/wled_sunrise` into your `config/custom_components/` and restart.
 
-Then go to **Settings → Devices & services → Add integration → WLED Sunrise** and pick the light. Before creating
-the entry, the integration reads the controller's settings and warns about anything that would distort the
-sunrise.
+Then go to **Settings → Devices & services → Add integration → WLED Sunrise** and pick the light. The integration
+reads the controller's settings and refuses a light without a white channel or with realtime input off. Any other
+setting that would distort the sunrise becomes a repair. Settings are checked again whenever a sunrise starts, so
+a repair clears once it's fixed in WLED.
 
 ## Entities
 
@@ -65,7 +66,8 @@ Each light gets a device named after it, such as *Bedroom Sunrise*, with these e
 | **Preview** (button) | The whole sunrise in one minute, a five-second hold, then the light is restored. Use it to check that the setup works. |
 | **Duration** (number) | Minutes, 1–60. Default 15. Used by the switch, and by the action when it's given no duration. |
 | **Peak brightness** (number) | Percent of full drive at the end. |
-| **Progress** (sensor) | Percent while running. Attributes `last_outcome` and `last_error`. |
+| **Progress** (sensor) | Percent while running. |
+| **Last outcome** (diagnostic sensor) | How the last sunrise ended: completed, stopped, interrupted or error. Errors are logged. |
 
 The settings are restored after a restart. A sunrise that's running when Home Assistant stops is stopped, and
 the light is put back as it was.
@@ -74,7 +76,7 @@ the light is put back as it was.
 
 - **Completed:** the light stays at the final color as an ordinary WLED solid color. Turn it off however you
   normally would.
-- **Stopped** with the switch or action: the light goes back to its state before the sunrise.
+- **Stopped** with the switch: the light goes back to its state before the sunrise.
 - **Interrupted:** a change to the light from anywhere else (the WLED app, Home Assistant, a button) ends the
   sunrise, and your change stays.
 
@@ -82,13 +84,14 @@ the light is put back as it was.
 
 ```yaml
 action: wled_sunrise.start
+target:
+  entity_id: switch.bedroom_sunrise
 data:
-  config_entry_id: 0123456789abcdef  # pick it in the UI
   duration: 20   # minutes; optional, defaults to the Duration entity
   peak: 80       # percent; optional
 ```
 
-`wled_sunrise.stop` takes `config_entry_id`, stops the sunrise and restores the light.
+To stop a sunrise and restore the light, turn the switch off.
 
 ## Timing it to an Android alarm
 
@@ -147,8 +150,9 @@ conditions:
     state: home
 actions:
   - action: wled_sunrise.start
+    target:
+      entity_id: switch.bedroom_sunrise
     data:
-      config_entry_id: 0123456789abcdef
       duration: 15
 ```
 
@@ -167,18 +171,36 @@ against the meter's graph. It then puts the light back. Enter each channel's rea
 the integration's options under **Brightness calibration**. Only the ratios matter.
 
 `tools/sunrise.py` also has `sim`, which prints smoothness metrics for a set of parameters, and `stream`, which
-plays a sunrise from your computer, for example `--speed 10` to watch a 15-minute sunrise in 90 seconds. It
-needs only Python 3.10 or newer.
+plays a sunrise from your computer, for example `--speed 10` to watch a 15-minute sunrise in 90 seconds. Ctrl+C
+stops it and restores the light. It needs Python 3.14 and `pip install aiohttp`.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 | --- | --- |
 | Preview turns the light off for a few seconds, then puts it back, and a repair appears | UDP 4048 from Home Assistant to the controller is blocked. Allow it in your firewall. HTTP getting through doesn't mean UDP does. |
-| The end of the sunrise looks too white or too cold | Auto-white is on in LED Preferences. |
-| The start steps visibly | *Skip gamma correction* is off in Sync Interfaces. |
-| The sunrise stops after a few seconds | Something else changed the light, such as an automation, or another realtime source took over. Check `last_outcome`. |
+| The end of the sunrise looks too white or too cold | Auto-white is on in LED Preferences. A repair says so. |
+| The start steps visibly | *Skip gamma correction* is off in Sync Interfaces. A repair says so. |
+| The sunrise stops after a few seconds | Something else changed the light, such as an automation, or another realtime source took over. *Last outcome* shows *interrupted*. |
 | WLED Sunrise fails to load | The light isn't in the WLED integration. Add it there, then reload WLED Sunrise. It finds the light by MAC address, so re-adding the WLED entry is fine. |
+| WLED Sunrise keeps retrying setup | The controller is unreachable. It loads once the controller answers. |
+
+The integration's diagnostics download includes the settings, the last error and what the controller reports
+about itself.
+
+## Development
+
+```sh
+pip install -r requirements_test.txt
+pytest --cov
+mypy
+ruff check && ruff format --check
+```
+
+This tests against the latest Home Assistant. The oldest supported version is `homeassistant` in `hacs.json`;
+to test it, also install `pytest-homeassistant==` that version. CI runs the tests weekly against the oldest
+supported version, the latest release and the current beta. A test fails if Home Assistant reports the
+integration for using a deprecated API.
 
 ## License
 

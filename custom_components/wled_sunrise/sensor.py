@@ -1,33 +1,67 @@
-from __future__ import annotations
+"""Progress and outcome sensors."""
 
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import override
 
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.const import PERCENTAGE
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 
-from . import SunriseConfigEntry
+from .coordinator import SunriseConfigEntry, SunriseState
 from .entity import SunriseEntity
+from .player import Outcome
 
 PARALLEL_UPDATES = 0
 
 
+@dataclass(frozen=True, kw_only=True)
+class SunriseSensorEntityDescription(SensorEntityDescription):
+    """A sensor that reads the coordinator's state."""
+
+    value_fn: Callable[[SunriseState], StateType]
+
+
+SENSORS = (
+    SunriseSensorEntityDescription(
+        key="progress",
+        translation_key="progress",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        value_fn=lambda s: None if s.progress is None else round(s.progress * 100, 1),
+    ),
+    SunriseSensorEntityDescription(
+        key="last_outcome",
+        translation_key="last_outcome",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(Outcome),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda s: s.last_outcome,
+    ),
+)
+
+
 async def async_setup_entry(
-    hass: HomeAssistant, entry: SunriseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+    hass: HomeAssistant,
+    entry: SunriseConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([ProgressSensor(entry.runtime_data, "progress")])
+    """Add the sensors."""
+    async_add_entities(SunriseSensor(entry.runtime_data, d) for d in SENSORS)
 
 
-class ProgressSensor(SunriseEntity, SensorEntity):
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_suggested_display_precision = 0
+class SunriseSensor(SunriseEntity, SensorEntity):
+    """A sensor that reads the coordinator's state."""
 
-    @property
-    def native_value(self) -> float | None:
-        p = self.controller.progress
-        return None if p is None else round(p * 100, 1)
+    entity_description: SunriseSensorEntityDescription
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return {"last_outcome": self.controller.last_outcome, "last_error": self.controller.last_error}
+    @override
+    def native_value(self) -> StateType:
+        return self.entity_description.value_fn(self.coordinator.data)

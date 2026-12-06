@@ -1,10 +1,9 @@
 start:
+  target:
+    entity:
+      domain: switch
+      integration: wled_sunrise
   fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: wled_sunrise
     duration:
       selector:
         number:
@@ -18,10 +17,3 @@ start:
           min: 1
           max: 100
           unit_of_measurement: "%"
-stop:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: wled_sunrise

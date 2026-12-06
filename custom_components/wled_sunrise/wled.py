@@ -1,75 +1,127 @@
 """A stock WLED device: its JSON API, its DDP realtime input, and the settings that affect streamed color."""
-from __future__ import annotations
 
-import json
-import socket
-import urllib.request
+import asyncio
+from enum import StrEnum
+from typing import Any
+
+import aiohttp
+from yarl import URL
 
 DDP_PORT = 4048
-DDP_MAX_DATA = 1440   # 360 RGBW pixels per packet
+DDP_MAX_DATA = 1440  # 360 RGBW pixels per packet
+
+type Json = dict[str, Any]
 
 
 class WledError(Exception):
     """The WLED device could not be reached."""
 
 
-class WledUnsupported(WledError):
-    """The WLED device is reachable but can't show the sunrise."""
-
-
 class WledNotLive(WledError):
     """HTTP works, but the realtime stream never reaches the device."""
 
 
+class Problem(StrEnum):
+    """A device setting that stops or distorts the sunrise."""
+
+    NO_WHITE = "no_white"
+    REALTIME_OFF = "realtime_off"
+    GAMMA_APPLIED = "gamma_applied"
+    MAIN_SEGMENT_ONLY = "main_segment_only"
+    AUTO_WHITE = "auto_white"
+
+
+BLOCKING = frozenset({Problem.NO_WHITE, Problem.REALTIME_OFF})
+
+
 class WledClient:
-    def __init__(self, host: str, http_port: int = 80, ddp_port: int = DDP_PORT, timeout: float = 5.0):
+    """WLED's JSON API over HTTP, and its DDP realtime input over UDP."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        host: str,
+        *,
+        http_port: int = 80,
+        ddp_port: int = DDP_PORT,
+        timeout: float = 5.0,
+    ) -> None:
+        """Talk to the device at `host` through `session`."""
         self.host = host
-        self.base = f"http://{host}" if http_port == 80 else f"http://{host}:{http_port}"
         self.ddp_port = ddp_port
-        self.timeout = timeout
-        self._sock: socket.socket | None = None
-        self._addr: tuple[str, int] | None = None
+        self._session = session
+        self._base = URL.build(scheme="http", host=host, port=http_port)
+        self._timeout = timeout
+        self._transport: asyncio.DatagramTransport | None = None
         self._seq = 0
 
-    def _request(self, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
-        data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
-        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": "application/json"})
+    async def _request(
+        self, path: str, body: Json | None = None, timeout: float | None = None
+    ) -> Json:
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
-                return json.loads(resp.read())
-        except (OSError, ValueError) as err:
-            raise WledError(f"{self.host}{path}: {err}") from err
+            async with self._session.request(
+                "GET" if body is None else "POST",
+                self._base.with_path(path),
+                json=body,
+                timeout=aiohttp.ClientTimeout(total=timeout or self._timeout),
+            ) as resp:
+                resp.raise_for_status()
+                result: Json = await resp.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise WledError(f"{self.host}{path}: {err!r}") from err
+        return result
 
-    def info(self, timeout: float | None = None) -> dict:
-        return self._request("/json/info", timeout=timeout)
+    async def info(self, timeout: float | None = None) -> Json:
+        """Return /json/info."""
+        return await self._request("/json/info", timeout=timeout)
 
-    def state(self, timeout: float | None = None) -> dict:
-        return self._request("/json/state", timeout=timeout)
+    async def state(self, timeout: float | None = None) -> Json:
+        """Return /json/state."""
+        return await self._request("/json/state", timeout=timeout)
 
-    def cfg(self) -> dict:
-        return self._request("/cfg.json")
+    async def cfg(self) -> Json:
+        """Return /cfg.json."""
+        return await self._request("/cfg.json")
 
-    def post(self, body: dict) -> dict:
-        return self._request("/json/state", body)
+    async def post(self, body: Json) -> None:
+        """Apply a partial state."""
+        await self._request("/json/state", body)
+
+    async def open_stream(self) -> None:
+        """Open the UDP endpoint that send_frame uses."""
+        if self._transport is None:
+            (
+                self._transport,
+                _,
+            ) = await asyncio.get_running_loop().create_datagram_endpoint(
+                asyncio.DatagramProtocol, remote_addr=(self.host, self.ddp_port)
+            )
 
     def send_frame(self, data: bytes) -> None:
-        if self._sock is None:
-            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self._addr = (socket.gethostbyname(self.host), self.ddp_port)
+        """Send RGBW bytes for pixels 0..n-1 as one DDP frame, split into packets."""
+        if self._transport is None:
+            raise WledError(f"{self.host}: the stream isn't open")
         self._seq = self._seq % 15 + 1
         for off in range(0, len(data), DDP_MAX_DATA):
-            chunk = data[off:off + DDP_MAX_DATA]
-            flags = 0x41 if off + DDP_MAX_DATA >= len(data) else 0x40  # v1, push on the last packet
-            hdr = bytes((flags, self._seq, 0x1B, 0x01)) + off.to_bytes(4, "big") + len(chunk).to_bytes(2, "big")
-            self._sock.sendto(hdr + chunk, self._addr)
+            chunk = data[off : off + DDP_MAX_DATA]
+            flags = (
+                0x41 if off + DDP_MAX_DATA >= len(data) else 0x40
+            )  # v1, push on the last packet
+            header = (
+                bytes((flags, self._seq, 0x1B, 0x01))
+                + off.to_bytes(4)
+                + len(chunk).to_bytes(2)
+            )
+            self._transport.sendto(header + chunk)
 
     def close(self) -> None:
-        if self._sock is not None:
-            self._sock.close()
-            self._sock = None
+        """Close the UDP endpoint."""
+        if self._transport is not None:
+            self._transport.close()
+            self._transport = None
 
 
-def gamma_table(cfg: dict) -> list[int] | None:
+def gamma_table(cfg: Json) -> list[int] | None:
     """WLED's color gamma table, or None if color gamma is off (cfg.cpp, colors.cpp)."""
     gc = cfg.get("light", {}).get("gc", {})
     val = float(gc.get("val", 2.2))
@@ -86,31 +138,31 @@ def color_input_for(level: int, table: list[int] | None) -> int:
     return min(range(256), key=lambda x: (abs(table[x] - level), -x))
 
 
-def check_device(info: dict, cfg: dict) -> list[str]:
-    """Raise for settings that make streaming impossible; return warnings for ones that distort it."""
+def check_device(info: Json, cfg: Json) -> set[Problem]:
+    """Settings that stop (BLOCKING) or distort the sunrise."""
+    problems = set()
     leds = info.get("leds", {})
     if not (leds.get("lc", 0) & 0x02 or leds.get("rgbw")):
-        raise WledUnsupported("the device has no white channel; this integration drives RGBW strips")
+        problems.add(Problem.NO_WHITE)
     live = cfg.get("if", {}).get("live", {})
     if not live.get("en", True):
-        raise WledUnsupported("'Receive UDP realtime' is off in WLED's Sync settings")
-    warnings = []
+        problems.add(Problem.REALTIME_OFF)
     if not live.get("no-gc", True) and gamma_table(cfg) is not None:
-        warnings.append("WLED applies gamma to realtime data; turn on 'Skip gamma correction' in Sync settings")
+        problems.add(Problem.GAMMA_APPLIED)
     if live.get("mso"):
-        warnings.append("'Use main segment only' is on in Sync settings; only the main segment will show the sunrise")
+        problems.add(Problem.MAIN_SEGMENT_ONLY)
     led = cfg.get("hw", {}).get("led", {})
     modes = [led.get("rgbwm", 255)] + [b.get("rgbwm", 0) for b in led.get("ins", [])]
-    if any(m in (1, 2, 4) for m in modes):
-        warnings.append("an auto-white mode overwrites the white channel; set it to None in LED preferences")
-    return warnings
+    if any(m in {1, 2, 4} for m in modes):
+        problems.add(Problem.AUTO_WHITE)
+    return problems
 
 
-def probe(client: WledClient) -> tuple[dict, dict, list[str]]:
-    """info, cfg (empty if a settings PIN hides it, so WLED defaults are assumed) and check_device's warnings."""
-    info = client.info()
+async def probe(client: WledClient) -> tuple[Json, Json, set[Problem]]:
+    """Info, cfg (empty if a settings PIN hides it, so WLED defaults are assumed) and check_device's problems."""
+    info = await client.info()
     try:
-        cfg = client.cfg()
+        cfg = await client.cfg()
     except WledError:
         cfg = {}
     return info, cfg, check_device(info, cfg)

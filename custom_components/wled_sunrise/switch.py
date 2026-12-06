@@ -1,35 +1,52 @@
-from __future__ import annotations
+"""The sunrise switch: on while a sunrise plays."""
 
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SunriseConfigEntry
+from .coordinator import SunriseConfigEntry
 from .entity import SunriseEntity
 
 PARALLEL_UPDATES = 0
 
+SUNRISE = SwitchEntityDescription(key="sunrise", translation_key="sunrise", name=None)
+
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: SunriseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+    hass: HomeAssistant,
+    entry: SunriseConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([SunriseSwitch(entry.runtime_data, "sunrise")])
+    """Add the switch."""
+    async_add_entities([SunriseSwitch(entry.runtime_data, SUNRISE)])
 
 
 class SunriseSwitch(SunriseEntity, SwitchEntity):
-    """On while a sunrise is running. Turning it off restores the light as it was before the sunrise."""
-
-    _attr_name = None  # the device: "<light> Sunrise"
+    """On while a sunrise plays. Turning it off restores the light as it was before."""
 
     @property
+    @override
     def is_on(self) -> bool:
-        return self.controller.running
+        return self.coordinator.running
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if not self.controller.running:
-            self.controller.async_start_run(self.controller.duration_min * 60)
+        if not self.coordinator.running:
+            await self.coordinator.async_start(
+                self.coordinator.settings.duration_min * 60
+            )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        self.controller.async_stop_run()
+        self.coordinator.async_stop()
+
+    async def async_start(
+        self, duration: float | None = None, peak: float | None = None
+    ) -> None:
+        """Handle the start action: minutes and percent, defaulting to the device's settings."""
+        minutes = (
+            self.coordinator.settings.duration_min if duration is None else duration
+        )
+        await self.coordinator.async_start(minutes * 60, peak)

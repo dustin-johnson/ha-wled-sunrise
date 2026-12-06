@@ -1,48 +1,96 @@
-from __future__ import annotations
+"""Duration and peak brightness, the defaults for a sunrise started without its own."""
 
-from homeassistant.components.number import NumberMode, RestoreNumber
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import override
+
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntityDescription,
+    NumberMode,
+    RestoreNumber,
+)
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SunriseConfigEntry
+from .coordinator import Settings, SunriseConfigEntry
 from .entity import SunriseEntity
 
 PARALLEL_UPDATES = 0
 
-# key, controller attribute, min, max, unit
+
+@dataclass(frozen=True, kw_only=True)
+class SunriseNumberEntityDescription(NumberEntityDescription):
+    """A number backed by one of the coordinator's settings."""
+
+    value_fn: Callable[[Settings], float]
+    set_fn: Callable[[Settings, float], Settings]
+
+
 NUMBERS = (
-    ("duration", "duration_min", 1, 60, UnitOfTime.MINUTES),
-    ("peak", "peak_pct", 1, 100, PERCENTAGE),
+    SunriseNumberEntityDescription(
+        key="duration",
+        translation_key="duration",
+        device_class=NumberDeviceClass.DURATION,
+        entity_category=EntityCategory.CONFIG,
+        mode=NumberMode.BOX,
+        native_min_value=1,
+        native_max_value=60,
+        native_step=1,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda s: s.duration_min,
+        set_fn=lambda s, v: replace(s, duration_min=v),
+    ),
+    SunriseNumberEntityDescription(
+        key="peak",
+        translation_key="peak",
+        entity_category=EntityCategory.CONFIG,
+        mode=NumberMode.BOX,
+        native_min_value=1,
+        native_max_value=100,
+        native_step=1,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=lambda s: s.peak_pct,
+        set_fn=lambda s, v: replace(s, peak_pct=v),
+    ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: SunriseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+    hass: HomeAssistant,
+    entry: SunriseConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities(SunriseNumber(entry.runtime_data, *n) for n in NUMBERS)
+    """Add the numbers."""
+    async_add_entities(SunriseNumber(entry.runtime_data, d) for d in NUMBERS)
 
 
 class SunriseNumber(SunriseEntity, RestoreNumber):
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_mode = NumberMode.BOX
-    _attr_native_step = 1
+    """A setting, restored after a restart."""
 
-    def __init__(self, controller, key: str, attr: str, lo: float, hi: float, unit: str) -> None:
-        super().__init__(controller, key)
-        self._setting = attr
-        self._attr_native_min_value = lo
-        self._attr_native_max_value = hi
-        self._attr_native_unit_of_measurement = unit
+    entity_description: SunriseNumberEntityDescription
 
+    @override
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if (last := await self.async_get_last_number_data()) and last.native_value is not None:
-            self.controller.async_set(**{self._setting: last.native_value})
+        if (
+            last := await self.async_get_last_number_data()
+        ) and last.native_value is not None:
+            self._set(last.native_value)
 
     @property
+    @override
     def native_value(self) -> float:
-        return getattr(self.controller, self._setting)
+        return self.entity_description.value_fn(self.coordinator.settings)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
-        self.controller.async_set(**{self._setting: value})
+        self._set(value)
+        self.async_write_ha_state()
+
+    def _set(self, value: float) -> None:
+        coordinator = self.coordinator
+        coordinator.settings = self.entity_description.set_fn(
+            coordinator.settings, value
+        )

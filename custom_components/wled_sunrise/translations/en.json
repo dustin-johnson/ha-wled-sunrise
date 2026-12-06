@@ -10,15 +10,12 @@
         "data_description": {
           "wled_entry": "The address follows the WLED integration, so the device needs no fixed IP."
         }
-      },
-      "warnings": {
-        "title": "WLED settings to check",
-        "description": "The device works, but these settings will distort the sunrise:\n\n{warnings}\n\nFix them in WLED any time; select Submit to continue."
       }
     },
     "error": {
       "cannot_connect": "Could not reach the WLED device.",
-      "unsupported": "This device can't show the sunrise: {reason}."
+      "no_white": "This light has no white channel. WLED Sunrise drives RGBW strips.",
+      "realtime_off": "Turn on Receive UDP realtime in WLED's Config → Sync Interfaces, then try again."
     },
     "abort": {
       "already_configured": "This WLED device is already set up.",
@@ -43,6 +40,9 @@
       }
     }
   },
+  "device": {
+    "sunrise": { "name": "{name} Sunrise" }
+  },
   "entity": {
     "button": {
       "preview": { "name": "Preview" }
@@ -52,44 +52,54 @@
       "peak": { "name": "Peak brightness" }
     },
     "sensor": {
-      "progress": {
-        "name": "Progress",
-        "state_attributes": {
-          "last_outcome": { "name": "Last outcome" },
-          "last_error": { "name": "Last error" }
+      "progress": { "name": "Progress" },
+      "last_outcome": {
+        "name": "Last outcome",
+        "state": {
+          "completed": "Completed",
+          "stopped": "Stopped",
+          "interrupted": "Interrupted",
+          "error": "Error"
         }
       }
-    },
-    "switch": {
-      "sunrise": { "name": "Sunrise" }
     }
   },
   "issues": {
     "stream_blocked": {
       "title": "{name} isn't receiving the sunrise",
       "description": "Home Assistant reaches the WLED device at {host} over HTTP, but the light data never arrives. It travels separately, as DDP on UDP port 4048. Allow UDP 4048 from Home Assistant to the device in your firewall, then press Preview on the sunrise device. This clears after the next sunrise that gets through."
+    },
+    "realtime_off": {
+      "title": "{name} can't receive the sunrise",
+      "description": "Receive UDP realtime is off in WLED's Config → Sync Interfaces, so sunrises can't start. Turn it on. This clears the next time a sunrise or Preview starts."
+    },
+    "gamma_applied": {
+      "title": "{name} applies gamma to the sunrise",
+      "description": "WLED applies gamma correction to realtime data, so the dim start steps visibly. In WLED's Config → Sync Interfaces → Realtime, turn on Skip gamma correction. This clears the next time a sunrise or Preview starts."
+    },
+    "main_segment_only": {
+      "title": "{name} shows the sunrise on one segment",
+      "description": "Use main segment only is on in WLED's Config → Sync Interfaces → Realtime, so only the main segment shows the sunrise. Turn it off. This clears the next time a sunrise or Preview starts."
+    },
+    "auto_white": {
+      "title": "{name} overwrites the sunrise's white channel",
+      "description": "An auto-white mode in WLED's Config → LED Preferences replaces the white channel, so the end of the sunrise looks too white or cold. Set Auto-calculate white channel from RGB to None. This clears the next time a sunrise or Preview starts."
     }
   },
   "exceptions": {
     "already_running": { "message": "A sunrise is already running on this light." },
-    "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." },
+    "cannot_connect": { "message": "Could not reach the WLED device at {host}." },
+    "no_white": { "message": "This light has no white channel. WLED Sunrise drives RGBW strips." },
+    "realtime_off": { "message": "Receive UDP realtime is off in WLED's Config → Sync Interfaces." },
     "wled_missing": { "message": "This light isn't in the WLED integration. Add it there, then reload WLED Sunrise." }
   },
   "services": {
     "start": {
       "name": "Start sunrise",
-      "description": "Starts a sunrise now. The light stays at the final color when it ends.",
+      "description": "Starts a sunrise now. The light stays at the final color when it ends. Turn the sunrise switch off to stop it and restore the light.",
       "fields": {
-        "config_entry_id": { "name": "Light", "description": "The WLED Sunrise entry to run." },
         "duration": { "name": "Duration", "description": "Minutes. Defaults to the sunrise device's Duration." },
         "peak": { "name": "Peak brightness", "description": "Percent. Defaults to the sunrise device's Peak brightness." }
-      }
-    },
-    "stop": {
-      "name": "Stop sunrise",
-      "description": "Stops a running sunrise and puts the light back as it was before.",
-      "fields": {
-        "config_entry_id": { "name": "Light", "description": "The WLED Sunrise entry to stop." }
       }
     }
   }

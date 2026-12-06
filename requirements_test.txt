@@ -1,1 +1,3 @@
-pytest-homeassistant-custom-component
+pytest-homeassistant>=2026.12.0
+pytest-cov
+mypy==2.4.1
