@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,30 +16,7 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(
     hass: HomeAssistant, entry: SunriseConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    controller = entry.runtime_data
-    async_add_entities([
-        NextSunriseSensor(controller, "next_sunrise"),
-        ClockAlarmSensor(controller, "clock_alarm"),
-        ProgressSensor(controller, "progress"),
-    ])
-
-
-class NextSunriseSensor(SunriseEntity, SensorEntity):
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-
-    @property
-    def native_value(self) -> datetime | None:
-        return self.controller.next_start
-
-
-class ClockAlarmSensor(SunriseEntity, SensorEntity):
-    """The phone's next clock alarm, remembered while calendar reminders occupy Android's next-alarm slot."""
-
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-
-    @property
-    def native_value(self) -> datetime | None:
-        return self.controller.tracker.alarm
+    async_add_entities([ProgressSensor(entry.runtime_data, "progress")])
 
 
 class ProgressSensor(SunriseEntity, SensorEntity):

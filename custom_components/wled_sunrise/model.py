@@ -139,6 +139,7 @@ class Renderer:
         self.size = max(s.start + s.length for s in self.segments)
         self.lut = build_lut(prm)
         self.peak_code = max(0, min(255, round(255 * prm.peak)))
+        self.final_color = (self.peak_code,) * 4  # what frame(1.0) shows on every pixel
         self.lag = []
         for seg in self.segments:
             n = seg.length

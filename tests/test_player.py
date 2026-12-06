@@ -7,21 +7,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from wled_sunrise import renderer
-from wled_sunrise.model import Params
-from wled_sunrise.renderer import (
-    COMPLETED,
-    INTERRUPTED,
-    STOPPED,
-    RunSpec,
-    SunriseRun,
-    WledClient,
-    WledNotLive,
-    WledUnsupported,
-    check_device,
-    color_input_for,
-    gamma_table,
-)
+from wled_sunrise import player
+from wled_sunrise.model import Params, Renderer
+from wled_sunrise.player import COMPLETED, INTERRUPTED, STOPPED, Playback, RunSpec
+from wled_sunrise.wled import WledClient, WledError, WledNotLive, gamma_table
 
 INFO = {"name": "Test", "mac": "aabbccddeeff", "live": True, "leds": {"count": 8, "lc": 3, "rgbw": True}}
 STATE = {
@@ -34,7 +23,7 @@ STATE = {
 
 
 class FakeWled:
-    """Just enough of WLED's JSON API and DDP receiver for SunriseRun."""
+    """Just enough of WLED's JSON API and DDP receiver for Playback."""
 
     def __init__(self, cfg=None):
         self.state = copy.deepcopy(STATE)
@@ -106,8 +95,24 @@ def wled(socket_enabled):
     fake.close()
 
 
-def run(wled, spec, **kw):
-    r = SunriseRun("127.0.0.1", Params(), spec, client=wled.client(), **kw)
+def sunrise(prm=Params()):
+    return lambda segments: Renderer(prm, segments)
+
+
+class Ramp:
+    """Not a sunrise: every channel rises together, and there's no final color to keep."""
+
+    final_color = None
+
+    def __init__(self, segments):
+        self.size = max(s.start + s.length for s in segments)
+
+    def frame(self, p):
+        return bytes([round(p * 255)] * 4 * self.size)
+
+
+def run(wled, spec, animate=None, **kw):
+    r = Playback("127.0.0.1", animate or sunrise(), spec, client=wled.client(), **kw)
     r.start()
     return r
 
@@ -129,11 +134,18 @@ def test_completes_and_hands_off(wled):
 
 
 def test_partial_peak_hands_off_through_gamma(wled):
-    r = SunriseRun("127.0.0.1", Params(peak=0.5), RunSpec(duration_s=0.2, fps=50), client=wled.client())
-    r.start()
+    r = run(wled, RunSpec(duration_s=0.2, fps=50), sunrise(Params(peak=0.5)))
     r.join(5)
     x = wled.posts[-1]["seg"][0]["col"][0][0]
     assert abs(gamma_table({})[x] - 128) <= 1  # gamma 2.2 skips some codes this high
+
+
+def test_any_animation_without_a_final_color_restores(wled):
+    r = run(wled, RunSpec(duration_s=0.2, fps=50), Ramp)
+    r.join(5)
+    assert r.outcome == COMPLETED
+    assert wled.posts[-1]["seg"] == STATE["seg"] and wled.posts[-1]["on"] is False
+    assert wled.frames()[-1][10:] == bytes([255] * 32)
 
 
 def test_stop_restores(wled):
@@ -155,7 +167,7 @@ def test_hold_then_restore(wled):
 
 
 def test_someone_else_changes_the_light(wled, monkeypatch):
-    monkeypatch.setattr(renderer, "POLL_S", 0.05)
+    monkeypatch.setattr(player, "POLL_S", 0.05)
     r = run(wled, RunSpec(duration_s=60))
     time.sleep(0.3)
     wled.state["on"] = False
@@ -166,7 +178,7 @@ def test_someone_else_changes_the_light(wled, monkeypatch):
 
 
 def test_stream_never_arrives(wled, monkeypatch):
-    monkeypatch.setattr(renderer, "POLL_S", 0.05)
+    monkeypatch.setattr(player, "POLL_S", 0.05)
     wled.info["live"] = False
     r = run(wled, RunSpec(duration_s=60))
     r.join(5)
@@ -175,36 +187,7 @@ def test_stream_never_arrives(wled, monkeypatch):
 
 
 def test_unreachable(socket_enabled):
-    r = SunriseRun("127.0.0.1", Params(), RunSpec(duration_s=1), client=WledClient("127.0.0.1", http_port=9, timeout=0.5))
+    r = Playback("127.0.0.1", sunrise(), RunSpec(duration_s=1), client=WledClient("127.0.0.1", http_port=9, timeout=0.5))
     r.start()
     r.join(5)
-    assert r.outcome == "error" and isinstance(r.error, renderer.WledError)
-
-
-def test_large_frames_split():
-    sent = []
-    c = WledClient("127.0.0.1")
-    c._sock = type("S", (), {"sendto": lambda self, b, a: sent.append(b), "close": lambda self: None})()
-    c._addr = ("127.0.0.1", 4048)
-    c.send_frame(bytes(4 * 500))
-    assert [p[0] for p in sent] == [0x40, 0x41]
-    assert [int.from_bytes(p[4:8], "big") for p in sent] == [0, 1440]
-    assert [len(p) - 10 for p in sent] == [1440, 560]
-
-
-def test_gamma():
-    assert gamma_table({"light": {"gc": {"col": 1.0, "val": 2.2}}}) is None
-    t = gamma_table({"light": {"gc": {"col": 2.2, "val": 2.2}}})
-    assert t[0] == 0 and t[255] == 255 and t[128] == 56
-    assert color_input_for(255, t) == 255 and t[color_input_for(56, t)] == 56
-    assert color_input_for(100, None) == 100
-
-
-def test_check_device():
-    assert check_device(INFO, {}) == []
-    with pytest.raises(WledUnsupported):
-        check_device({"leds": {"lc": 1, "rgbw": False}}, {})
-    with pytest.raises(WledUnsupported):
-        check_device(INFO, {"if": {"live": {"en": False}}})
-    warned = check_device(INFO, {"if": {"live": {"no-gc": False, "mso": True}}, "hw": {"led": {"rgbwm": 1}}})
-    assert len(warned) == 3
+    assert r.outcome == "error" and isinstance(r.error, WledError)

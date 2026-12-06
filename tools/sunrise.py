@@ -18,7 +18,8 @@ _pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("wled_sunrise", _pkg)
 
 from wled_sunrise.model import Params, Renderer, Segment, estimate_lux  # noqa: E402
-from wled_sunrise.renderer import RunSpec, SunriseRun, WledClient  # noqa: E402
+from wled_sunrise.player import Playback, RunSpec  # noqa: E402
+from wled_sunrise.wled import WledClient  # noqa: E402
 
 
 def params_from(a):
@@ -114,8 +115,9 @@ def cmd_stream(a):
     def done(outcome, err):
         print(f"{time.strftime('%H:%M:%S')} {outcome}{f': {err}' if err else ''}", flush=True)
 
-    run = SunriseRun(a.host, prm, RunSpec(duration_s=a.duration, start_progress=a.p0, speed=a.speed,
-                                          fps=a.fps, hold_s=a.hold), on_progress=progress, on_done=done)
+    run = Playback(a.host, lambda segs: Renderer(prm, segs),
+                   RunSpec(duration_s=a.duration, start_progress=a.p0, speed=a.speed, fps=a.fps, hold_s=a.hold),
+                   on_progress=progress, on_done=done)
     run.start()
     try:
         while run.is_alive():

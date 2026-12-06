@@ -3,18 +3,12 @@
     "step": {
       "user": {
         "title": "WLED Sunrise",
-        "description": "Pick a light from the WLED integration, or enter a host name or IP address. The strip must be RGBW.",
+        "description": "Pick a light from the WLED integration. The strip must be RGBW.",
         "data": {
-          "wled_entry": "WLED device",
-          "host": "Host",
-          "alarm_entity": "Next alarm sensor",
-          "presence_entity": "Only when home"
+          "wled_entry": "WLED device"
         },
         "data_description": {
-          "wled_entry": "Follows the WLED integration's address, so the device needs no fixed IP.",
-          "host": "Used when no WLED device is picked.",
-          "alarm_entity": "A phone's next alarm sensor. The sunrise is timed to it. Optional.",
-          "presence_entity": "A person, device tracker, zone or on/off entity that must be home or on at the start. Optional."
+          "wled_entry": "The address follows the WLED integration, so the device needs no fixed IP."
         }
       },
       "warnings": {
@@ -23,27 +17,17 @@
       }
     },
     "error": {
-      "no_device": "Pick a WLED device or enter a host.",
       "cannot_connect": "Could not reach the WLED device.",
       "unsupported": "This device can't show the sunrise: {reason}."
     },
     "abort": {
-      "already_configured": "This WLED device is already set up."
+      "already_configured": "This WLED device is already set up.",
+      "no_wled": "Set up the light in the WLED integration first."
     }
   },
   "options": {
     "step": {
       "init": {
-        "data": {
-          "alarm_entity": "Next alarm sensor",
-          "presence_entity": "Only when home",
-          "clock_packages": "Alarm clock apps"
-        },
-        "data_description": {
-          "alarm_entity": "A phone's next alarm sensor. The sunrise is timed to it.",
-          "presence_entity": "A person, device tracker, zone or on/off entity that must be home or on at the start.",
-          "clock_packages": "Android packages whose alarms count. Reminders from other apps (calendars) only hide the clock alarm; they never trigger a sunrise."
-        },
         "sections": {
           "calibration": {
             "name": "Brightness calibration",
@@ -65,12 +49,9 @@
     },
     "number": {
       "duration": { "name": "Sunrise duration" },
-      "finish_offset": { "name": "Sunrise finish after alarm" },
       "peak": { "name": "Sunrise peak brightness" }
     },
     "sensor": {
-      "next_sunrise": { "name": "Next sunrise" },
-      "clock_alarm": { "name": "Clock alarm" },
       "progress": {
         "name": "Sunrise progress",
         "state_attributes": {
@@ -80,8 +61,7 @@
       }
     },
     "switch": {
-      "sunrise": { "name": "Sunrise" },
-      "wake_with_alarm": { "name": "Wake with alarm" }
+      "sunrise": { "name": "Sunrise" }
     }
   },
   "issues": {
@@ -92,7 +72,8 @@
   },
   "exceptions": {
     "already_running": { "message": "A sunrise is already running on this light." },
-    "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." }
+    "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." },
+    "wled_missing": { "message": "The WLED device this sunrise uses is no longer in the WLED integration. Remove this entry and add it again." }
   },
   "services": {
     "start": {

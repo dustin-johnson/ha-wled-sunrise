@@ -13,7 +13,6 @@ PARALLEL_UPDATES = 0
 # key, controller attribute, min, max, unit
 NUMBERS = (
     ("duration", "duration_min", 1, 60, UnitOfTime.MINUTES),
-    ("finish_offset", "finish_offset_min", -30, 30, UnitOfTime.MINUTES),
     ("peak", "peak_pct", 1, 100, PERCENTAGE),
 )
 

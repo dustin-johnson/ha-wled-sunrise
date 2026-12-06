@@ -12,51 +12,22 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     ConfigEntrySelector,
     ConfigEntrySelectorConfig,
-    EntitySelector,
-    EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
-    TextSelector,
-    TextSelectorConfig,
 )
 
-from .const import (
-    CONF_ALARM_ENTITY,
-    CONF_CALIBRATION,
-    CONF_CLOCK_PACKAGES,
-    CONF_LUX,
-    CONF_PRESENCE_ENTITY,
-    CONF_WLED_ENTRY,
-    DEFAULT_CALIBRATION,
-    DEFAULT_CLOCK_PACKAGES,
-    DOMAIN,
-)
-from .renderer import WledClient, WledError, WledUnsupported, check_device
+from .const import CONF_CALIBRATION, CONF_LUX, CONF_WLED_ENTRY, DEFAULT_CALIBRATION, DOMAIN
+from .wled import WledClient, WledError, WledUnsupported, probe
 
-ALARM_SELECTOR = EntitySelector(EntitySelectorConfig(domain="sensor", device_class="timestamp"))
-PRESENCE_SELECTOR = EntitySelector(
-    EntitySelectorConfig(domain=["person", "device_tracker", "zone", "binary_sensor", "input_boolean"])
-)
 LUX_SELECTOR = NumberSelector(NumberSelectorConfig(min=0.001, max=100000, step="any", mode=NumberSelectorMode.BOX))
 
 
-def _probe(host: str) -> tuple[dict, list[str]]:
-    client = WledClient(host)
-    info = client.info()
-    try:
-        cfg = client.cfg()
-    except WledError:
-        cfg = {}
-    return info, check_device(info, cfg)
-
-
 class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
-        self._options: dict[str, Any] = {}
         self._title = ""
         self._warnings: list[str] = []
 
@@ -66,42 +37,34 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
         return WledSunriseOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if not self.hass.config_entries.async_entries("wled"):
+            return self.async_abort(reason="no_wled")
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
         if user_input is not None:
-            wled_id = user_input.get(CONF_WLED_ENTRY)
-            host = (user_input.get(CONF_HOST) or "").strip()
-            if wled_id and (wled := self.hass.config_entries.async_get_entry(wled_id)):
-                host = wled.data.get(CONF_HOST, host)
-            if not host:
-                errors["base"] = "no_device"
+            wled_id = user_input[CONF_WLED_ENTRY]
+            wled = self.hass.config_entries.async_get_entry(wled_id)
+            try:
+                if wled is None or not wled.data.get(CONF_HOST):
+                    raise WledError("no address for that WLED entry")
+                info, _, warnings = await self.hass.async_add_executor_job(probe, WledClient(wled.data[CONF_HOST]))
+            except WledUnsupported as err:
+                errors["base"] = "unsupported"
+                placeholders["reason"] = str(err)
+            except WledError:
+                errors["base"] = "cannot_connect"
             else:
-                try:
-                    info, warnings = await self.hass.async_add_executor_job(_probe, host)
-                except WledUnsupported as err:
-                    errors["base"] = "unsupported"
-                    placeholders["reason"] = str(err)
-                except WledError:
-                    errors["base"] = "cannot_connect"
-                else:
-                    await self.async_set_unique_id(format_mac(info["mac"]))
-                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-                    self._title = info.get("name") or host
-                    self._data = {CONF_HOST: host, CONF_WLED_ENTRY: wled_id}
-                    self._options = {
-                        k: user_input[k] for k in (CONF_ALARM_ENTITY, CONF_PRESENCE_ENTITY) if user_input.get(k)
-                    }
-                    self._options |= {CONF_CLOCK_PACKAGES: DEFAULT_CLOCK_PACKAGES, CONF_CALIBRATION: DEFAULT_CALIBRATION}
-                    if warnings:
-                        self._warnings = warnings
-                        return await self.async_step_warnings()
-                    return self._create()
+                await self.async_set_unique_id(format_mac(info["mac"]))
+                self._abort_if_unique_id_configured(updates={CONF_WLED_ENTRY: wled_id})
+                self._title = info.get("name") or wled.title
+                self._data = {CONF_WLED_ENTRY: wled_id}
+                if warnings:
+                    self._warnings = warnings
+                    return await self.async_step_warnings()
+                return self._create()
 
         schema = vol.Schema({
-            vol.Optional(CONF_WLED_ENTRY): ConfigEntrySelector(ConfigEntrySelectorConfig(integration="wled")),
-            vol.Optional(CONF_HOST): TextSelector(),
-            vol.Optional(CONF_ALARM_ENTITY): ALARM_SELECTOR,
-            vol.Optional(CONF_PRESENCE_ENTITY): PRESENCE_SELECTOR,
+            vol.Required(CONF_WLED_ENTRY): ConfigEntrySelector(ConfigEntrySelectorConfig(integration="wled")),
         })
         return self.async_show_form(
             step_id="user",
@@ -119,7 +82,8 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _create(self) -> ConfigFlowResult:
-        return self.async_create_entry(title=self._title, data=self._data, options=self._options)
+        return self.async_create_entry(title=self._title, data=self._data,
+                                       options={CONF_CALIBRATION: DEFAULT_CALIBRATION})
 
 
 class WledSunriseOptionsFlow(OptionsFlow):
@@ -127,14 +91,9 @@ class WledSunriseOptionsFlow(OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         schema = vol.Schema({
-            vol.Optional(CONF_ALARM_ENTITY): ALARM_SELECTOR,
-            vol.Optional(CONF_PRESENCE_ENTITY): PRESENCE_SELECTOR,
-            vol.Required(CONF_CLOCK_PACKAGES, default=DEFAULT_CLOCK_PACKAGES): TextSelector(
-                TextSelectorConfig(multiple=True)
-            ),
             vol.Required(CONF_CALIBRATION): section(
                 vol.Schema({vol.Required(k, default=DEFAULT_CALIBRATION[k]): LUX_SELECTOR for k in CONF_LUX}),
-                {"collapsed": True},
+                {"collapsed": False},
             ),
         })
         return self.async_show_form(

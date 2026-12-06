@@ -1,8 +1,11 @@
 # WLED Sunrise
 
-A Home Assistant integration that plays a slow, flicker-free sunrise on a WLED **RGBW** strip and times it to
-your phone's alarm. It runs on stock WLED firmware: Home Assistant renders each frame and streams it to the
-controller over DDP (WLED's UDP realtime input). Nothing is flashed or compiled.
+A Home Assistant integration that plays a slow, flicker-free sunrise on a WLED **RGBW** strip. It runs on stock
+WLED firmware: Home Assistant renders each frame and streams it to the controller over DDP (WLED's UDP realtime
+input). Nothing is flashed or compiled.
+
+It doesn't decide *when*. Start a sunrise from an automation; [an example timed to an Android alarm](#timing-it-to-an-android-alarm)
+is below.
 
 ## Why not WLED's own Sunrise effect
 
@@ -29,6 +32,8 @@ controller over DDP (WLED's UDP realtime input). Nothing is flashed or compiled.
 ## Requirements
 
 - Home Assistant 2025.2 or newer.
+- The light set up in Home Assistant's **WLED** integration. This integration takes the controller's address
+  from it.
 - A WLED controller driving an RGBW strip. This was built on WLED 16 with a QuinLED Dig-Quad driving two
   parallel strips. Any WLED version with DDP support (0.13 or newer) should work.
 - In WLED **Config → Sync Interfaces → Realtime**: *Receive UDP realtime* on and *Skip gamma correction* on
@@ -46,17 +51,9 @@ restart Home Assistant.
 
 **Manual.** Copy `custom_components/wled_sunrise` into your `config/custom_components/` and restart.
 
-Then go to **Settings → Devices & services → Add integration → WLED Sunrise**:
-
-| Field | |
-| --- | --- |
-| WLED device | Pick the light from the WLED integration. The address follows that integration, so the controller doesn't need a fixed IP. |
-| Host | Used only if no WLED device is picked. |
-| Next alarm sensor | Optional. A phone's next-alarm sensor; the sunrise is timed to it. |
-| Only when home | Optional. A person, device tracker, zone (state is a count) or on/off entity checked when the sunrise is due. |
-
-Before creating the entry, the integration reads the controller's settings and warns about anything that would
-distort the sunrise.
+Then go to **Settings → Devices & services → Add integration → WLED Sunrise** and pick the light. Before creating
+the entry, the integration reads the controller's settings and warns about anything that would distort the
+sunrise.
 
 ## Entities
 
@@ -66,12 +63,8 @@ They're added to the WLED device's page.
 | --- | --- |
 | **Sunrise** (switch) | On while a sunrise is running. Turn on to start one now; turn off to stop it and put the light back as it was. |
 | **Preview sunrise** (button) | The whole sunrise in one minute, a five-second hold, then the light is restored. Use it to check that the setup works. |
-| **Wake with alarm** (switch) | Lets the alarm start sunrises. |
-| **Sunrise duration** (number) | Minutes, 1–60. Default 15. |
-| **Sunrise finish after alarm** (number) | Minutes, −30 to 30. 0 means the sunrise peaks as the alarm rings; 5 means the alarm rings five minutes before the end. |
+| **Sunrise duration** (number) | Minutes, 1–60. Default 15. Used by the switch, and by the action when it's given no duration. |
 | **Sunrise peak brightness** (number) | Percent of full drive at the end. |
-| **Next sunrise** (sensor) | When the next alarm-triggered sunrise starts. |
-| **Clock alarm** (sensor) | The phone's next clock alarm, as tracked by the integration (see below). |
 | **Sunrise progress** (sensor) | Percent while running. Attributes `last_outcome` and `last_error`. |
 
 The settings are restored after a restart. A sunrise that's running when Home Assistant stops is stopped, and
@@ -85,27 +78,6 @@ the light is put back as it was.
 - **Interrupted:** a change to the light from anywhere else (the WLED app, Home Assistant, a button) ends the
   sunrise, and your change stays.
 
-## Timing to an Android alarm
-
-A sunrise starts at *alarm + finish offset − duration*, if **Wake with alarm** is on and the presence entity
-(if set) is home or on at that moment.
-
-Android keeps a single "next alarm" slot for the whole phone. Calendar reminders and other apps use it too, so
-the companion app's *Next alarm* sensor often shows a reminder instead of your wake-up alarm. This integration
-remembers the last alarm reported by a clock app and applies these rules:
-
-- A report from a clock app sets the alarm.
-- A report from another app that's **earlier** than the remembered alarm only hides it, so the alarm is kept.
-- A report from another app that's **later** means the clock alarm is gone, since it would otherwise be next.
-  The alarm is cleared.
-- No alarm (the sensor is `unavailable`), or the alarm time passing, clears it.
-
-The clock apps are listed in the integration's options. The defaults cover Google, Samsung, AOSP, OnePlus and
-ColorOS clocks, Sleep as Android and Alarmy. **Leave the companion app's allow list for the Next alarm sensor
-empty**, so the integration can see what the slot is doing.
-
-For other triggers (iOS, a calendar, a fixed time), use the action below in an automation.
-
 ## Actions
 
 ```yaml
@@ -117,6 +89,68 @@ data:
 ```
 
 `wled_sunrise.stop` takes `config_entry_id`, stops the sunrise and restores the light.
+
+## Timing it to an Android alarm
+
+Android keeps a single "next alarm" slot for the whole phone. Calendar reminders and other apps use it too, so
+the companion app's *Next alarm* sensor often shows a reminder instead of your wake-up alarm, and its allow list
+only freezes the sensor while a reminder holds the slot. This template sensor remembers the last alarm reported
+by a clock app instead:
+
+- A report from a clock app sets the alarm.
+- A report from another app that's **earlier** than the remembered alarm only hides it, so the alarm is kept.
+- A report from another app that's **later** means the clock alarm is gone, since it would otherwise be next.
+- No alarm (the sensor is `unavailable`) clears it.
+
+Leave the companion app's allow list for the Next alarm sensor empty, and add this to `configuration.yaml`,
+replacing `sensor.phone_next_alarm`:
+
+```yaml
+template:
+  - triggers:
+      - trigger: state
+        entity_id: sensor.phone_next_alarm
+        not_to: unknown
+    sensor:
+      - name: Clock alarm
+        unique_id: clock_alarm
+        device_class: timestamp
+        state: >
+          {% set clocks = ['com.google.android.deskclock', 'com.sec.android.app.clockpackage',
+                           'com.android.deskclock', 'com.oneplus.deskclock', 'com.coloros.alarmclock',
+                           'com.urbandroid.sleep', 'droom.sleepIfUCan'] %}
+          {% set report = trigger.to_state %}
+          {% set when = as_datetime(report.state, none) if report is not none else none %}
+          {% set package = report.attributes.get('Package') if report is not none else none %}
+          {% set kept = as_datetime(this.state, none) %}
+          {% set kept = kept if kept is not none and kept > now() else none %}
+          {% if when is none %}{{ none }}
+          {% elif package is none or package in clocks %}{{ when.isoformat() }}
+          {% elif kept is not none and when <= kept %}{{ kept.isoformat() }}
+          {% else %}{{ none }}
+          {% endif %}
+```
+
+Then an automation that starts the sunrise so it peaks as the alarm rings. Keep the offset and the duration
+equal:
+
+```yaml
+alias: Sunrise before the alarm
+triggers:
+  - trigger: time
+    at:
+      entity_id: sensor.clock_alarm
+      offset: "-00:15:00"
+conditions:
+  - condition: state
+    entity_id: person.you
+    state: home
+actions:
+  - action: wled_sunrise.start
+    data:
+      config_entry_id: 0123456789abcdef
+      duration: 15
+```
 
 ## Calibration
 
@@ -144,7 +178,15 @@ needs only Python 3.10 or newer.
 | The end of the sunrise looks too white or too cold | Auto-white is on in LED Preferences. |
 | The start steps visibly | *Skip gamma correction* is off in Sync Interfaces. |
 | The sunrise stops after a few seconds | Something else changed the light, such as an automation, or another realtime source took over. Check `last_outcome`. |
-| No sunrise at the alarm | Check **Clock alarm** and **Next sunrise**. If Clock alarm is empty, the phone's clock app may not be in the options' list. |
+| The entry fails to load after the light was removed from the WLED integration | Add the light to the WLED integration again, then remove and re-add WLED Sunrise. |
+
+## Upgrading from 0.1
+
+0.2 moved alarm timing out of the integration and into an automation, as shown above. Existing entries are
+migrated on the first start: the alarm options and the *Wake with alarm*, *Sunrise finish after alarm*, *Next
+sunrise* and *Clock alarm* entities are removed. An entry that was set up with a host is linked to the light with
+the same MAC address in the WLED integration; if there isn't one, set it up there, then remove and re-add WLED
+Sunrise.
 
 ## License
 
