@@ -1,0 +1,109 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "WLED Sunrise",
+        "description": "Pick a light from the WLED integration, or enter a host name or IP address. The strip must be RGBW.",
+        "data": {
+          "wled_entry": "WLED device",
+          "host": "Host",
+          "alarm_entity": "Next alarm sensor",
+          "presence_entity": "Only when home"
+        },
+        "data_description": {
+          "wled_entry": "Follows the WLED integration's address, so the device needs no fixed IP.",
+          "host": "Used when no WLED device is picked.",
+          "alarm_entity": "A phone's next alarm sensor. The sunrise is timed to it. Optional.",
+          "presence_entity": "A person, device tracker, zone or on/off entity that must be home or on at the start. Optional."
+        }
+      },
+      "warnings": {
+        "title": "WLED settings to check",
+        "description": "The device works, but these settings will distort the sunrise:\n\n{warnings}\n\nFix them in WLED any time; select Submit to continue."
+      }
+    },
+    "error": {
+      "no_device": "Pick a WLED device or enter a host.",
+      "cannot_connect": "Could not reach the WLED device.",
+      "unsupported": "This device can't show the sunrise: {reason}."
+    },
+    "abort": {
+      "already_configured": "This WLED device is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "alarm_entity": "Next alarm sensor",
+          "presence_entity": "Only when home",
+          "clock_packages": "Alarm clock apps"
+        },
+        "data_description": {
+          "alarm_entity": "A phone's next alarm sensor. The sunrise is timed to it.",
+          "presence_entity": "A person, device tracker, zone or on/off entity that must be home or on at the start.",
+          "clock_packages": "Android packages whose alarms count. Reminders from other apps (calendars) only hide the clock alarm; they never trigger a sunrise."
+        },
+        "sections": {
+          "calibration": {
+            "name": "Brightness calibration",
+            "description": "Lux measured where you sleep with only one channel of the whole strip at full. Only the ratios matter; they keep brightness rising evenly while the color shifts.",
+            "data": {
+              "lux_red": "Red",
+              "lux_green": "Green",
+              "lux_blue": "Blue",
+              "lux_white": "White"
+            }
+          }
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "preview": { "name": "Preview sunrise" }
+    },
+    "number": {
+      "duration": { "name": "Sunrise duration" },
+      "finish_offset": { "name": "Sunrise finish after alarm" },
+      "peak": { "name": "Sunrise peak brightness" }
+    },
+    "sensor": {
+      "next_sunrise": { "name": "Next sunrise" },
+      "clock_alarm": { "name": "Clock alarm" },
+      "progress": {
+        "name": "Sunrise progress",
+        "state_attributes": {
+          "last_outcome": { "name": "Last outcome" },
+          "last_error": { "name": "Last error" }
+        }
+      }
+    },
+    "switch": {
+      "sunrise": { "name": "Sunrise" },
+      "wake_with_alarm": { "name": "Wake with alarm" }
+    }
+  },
+  "exceptions": {
+    "already_running": { "message": "A sunrise is already running on this light." },
+    "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." }
+  },
+  "services": {
+    "start": {
+      "name": "Start sunrise",
+      "description": "Starts a sunrise now. The light stays at the final color when it ends.",
+      "fields": {
+        "config_entry_id": { "name": "Light", "description": "The WLED Sunrise entry to run." },
+        "duration": { "name": "Duration", "description": "Minutes. Defaults to the Sunrise duration setting." },
+        "peak": { "name": "Peak brightness", "description": "Percent. Defaults to the Sunrise peak brightness setting." }
+      }
+    },
+    "stop": {
+      "name": "Stop sunrise",
+      "description": "Stops a running sunrise and puts the light back as it was before.",
+      "fields": {
+        "config_entry_id": { "name": "Light", "description": "The WLED Sunrise entry to stop." }
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "entity": {
+    "button": {
+      "preview": { "default": "mdi:play-circle-outline" }
+    },
+    "number": {
+      "duration": { "default": "mdi:timer-outline" },
+      "finish_offset": { "default": "mdi:alarm" },
+      "peak": { "default": "mdi:brightness-percent" }
+    },
+    "sensor": {
+      "next_sunrise": { "default": "mdi:weather-sunset-up" },
+      "clock_alarm": { "default": "mdi:alarm" },
+      "progress": { "default": "mdi:progress-clock" }
+    },
+    "switch": {
+      "sunrise": { "default": "mdi:weather-sunset-up" },
+      "wake_with_alarm": {
+        "default": "mdi:alarm-check",
+        "state": { "off": "mdi:alarm-off" }
+      }
+    }
+  },
+  "services": {
+    "start": { "service": "mdi:weather-sunset-up" },
+    "stop": { "service": "mdi:stop" }
+  }
+}
