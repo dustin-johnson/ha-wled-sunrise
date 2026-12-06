@@ -8,10 +8,11 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from custom_components.wled_sunrise.const import DOMAIN
-from custom_components.wled_sunrise.renderer import WledError, WledUnsupported
+from custom_components.wled_sunrise.renderer import WledError, WledNotLive, WledUnsupported
 
 INFO = {"name": "Bedroom", "mac": "aabbccddeeff", "leds": {"lc": 3, "rgbw": True}}
 ALARM_SENSOR = "sensor.phone_next_alarm"
@@ -27,6 +28,7 @@ class FakeRun:
     def __init__(self, host, params, spec, **kw):
         self.host, self.params, self.spec = host, params, spec
         self.on_progress = self.on_done = None
+        self.live_confirmed = True
         FakeRun.runs.append(self)
 
     def start(self):
@@ -230,3 +232,21 @@ async def test_unload_stops_the_run(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not controller.running
+
+
+async def test_blocked_stream_raises_a_repair(hass: HomeAssistant, runs) -> None:
+    entry = await setup_entry(hass)
+    issues = ir.async_get(hass)
+    issue_id = f"stream_blocked_{entry.entry_id}"
+    await hass.services.async_call("button", "press", {"entity_id": "button.bedroom_preview_sunrise"}, blocking=True)
+    runs[-1].live_confirmed = False
+    runs[-1].on_done("error", WledNotLive("blocked"))
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, issue_id).translation_placeholders == {"name": "Bedroom", "host": "wled.local"}
+    attrs = hass.states.get("sensor.bedroom_sunrise_progress").attributes
+    assert attrs["last_outcome"] == "error" and attrs["last_error"] == "blocked"
+
+    await hass.services.async_call("button", "press", {"entity_id": "button.bedroom_preview_sunrise"}, blocking=True)
+    runs[-1].on_done("completed", None)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, issue_id) is None

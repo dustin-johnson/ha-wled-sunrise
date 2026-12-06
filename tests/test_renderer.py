@@ -16,13 +16,14 @@ from wled_sunrise.renderer import (
     RunSpec,
     SunriseRun,
     WledClient,
+    WledNotLive,
     WledUnsupported,
     check_device,
     color_input_for,
     gamma_table,
 )
 
-INFO = {"name": "Test", "mac": "aabbccddeeff", "leds": {"count": 8, "lc": 3, "rgbw": True}}
+INFO = {"name": "Test", "mac": "aabbccddeeff", "live": True, "leds": {"count": 8, "lc": 3, "rgbw": True}}
 STATE = {
     "on": False, "bri": 77, "ps": -1, "lor": 0, "nl": {"on": False},
     "seg": [
@@ -38,6 +39,7 @@ class FakeWled:
     def __init__(self, cfg=None):
         self.state = copy.deepcopy(STATE)
         self.cfg = cfg if cfg is not None else {}
+        self.info = dict(INFO)
         self.posts = []
         fake = self
 
@@ -54,7 +56,7 @@ class FakeWled:
                 self.wfile.write(data)
 
             def do_GET(self):
-                self._reply({"/json/info": INFO, "/json/state": fake.state, "/cfg.json": fake.cfg}[self.path])
+                self._reply({"/json/info": fake.info, "/json/state": fake.state, "/cfg.json": fake.cfg}[self.path])
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -159,7 +161,17 @@ def test_someone_else_changes_the_light(wled, monkeypatch):
     wled.state["on"] = False
     r.join(5)
     assert r.outcome == INTERRUPTED
+    assert r.live_confirmed
     assert wled.posts[-1] == {"live": False}
+
+
+def test_stream_never_arrives(wled, monkeypatch):
+    monkeypatch.setattr(renderer, "POLL_S", 0.05)
+    wled.info["live"] = False
+    r = run(wled, RunSpec(duration_s=60))
+    r.join(5)
+    assert r.outcome == "error" and isinstance(r.error, WledNotLive) and not r.live_confirmed
+    assert wled.posts[-1]["seg"] == STATE["seg"] and wled.posts[-1]["on"] is False
 
 
 def test_unreachable(socket_enabled):

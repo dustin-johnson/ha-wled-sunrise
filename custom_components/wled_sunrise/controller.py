@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
 from homeassistant.helpers.storage import Store
@@ -32,7 +33,7 @@ from .const import (
     PREVIEW_S,
 )
 from .model import Params
-from .renderer import RunSpec, SunriseRun
+from .renderer import RunSpec, SunriseRun, WledNotLive
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -246,4 +247,12 @@ class SunriseController:
         if err is not None:
             self.last_error = str(err)
             _LOGGER.warning("%s: sunrise failed: %s", self.entry.title, err)
+        issue_id = f"stream_blocked_{self.entry.entry_id}"
+        if isinstance(err, WledNotLive):
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.ERROR,
+                translation_key="stream_blocked", translation_placeholders={"name": self.entry.title, "host": run.host},
+            )
+        elif run.live_confirmed:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self._notify()

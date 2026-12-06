@@ -140,7 +140,7 @@ needs only Python 3.10 or newer.
 
 | Symptom | Likely cause |
 | --- | --- |
-| Preview leaves the light dark | UDP 4048 from Home Assistant to the controller is blocked. |
+| Preview turns the light off for a few seconds, then puts it back, and a repair appears | UDP 4048 from Home Assistant to the controller is blocked. Allow it in your firewall. HTTP getting through doesn't mean UDP does. |
 | The end of the sunrise looks too white or too cold | Auto-white is on in LED Preferences. |
 | The start steps visibly | *Skip gamma correction* is off in Sync Interfaces. |
 | The sunrise stops after a few seconds | Something else changed the light, such as an automation, or another realtime source took over. Check `last_outcome`. |

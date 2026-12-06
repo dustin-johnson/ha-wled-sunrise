@@ -20,6 +20,7 @@ KEEPALIVE_S = 1.0     # WLED leaves live mode after its realtime timeout (2.5 s 
 POLL_S = 2.0          # how often to check whether someone else changed the light
 POLL_TIMEOUT_S = 1.0
 MAX_POLL_MISSES = 30  # about a minute of an unreachable device ends the run
+LIVE_CHECKS = 3       # polls without WLED entering live mode before giving up (~6 s)
 BLACK = [0, 0, 0, 0]
 
 COMPLETED, STOPPED, INTERRUPTED, ERROR = "completed", "stopped", "interrupted", "error"
@@ -31,6 +32,10 @@ class WledError(Exception):
 
 class WledUnsupported(WledError):
     """The WLED device is reachable but can't show the sunrise."""
+
+
+class WledNotLive(WledError):
+    """HTTP works, but the realtime stream never reaches the device."""
 
 
 class WledClient:
@@ -52,8 +57,8 @@ class WledClient:
         except (OSError, ValueError) as err:
             raise WledError(f"{self.host}{path}: {err}") from err
 
-    def info(self) -> dict:
-        return self._request("/json/info")
+    def info(self, timeout: float | None = None) -> dict:
+        return self._request("/json/info", timeout=timeout)
 
     def state(self, timeout: float | None = None) -> dict:
         return self._request("/json/state", timeout=timeout)
@@ -152,6 +157,7 @@ class SunriseRun(threading.Thread):
         self.error: Exception | None = None
         self.saved_state: dict | None = None
         self.warnings: list[str] = []
+        self.live_confirmed = False
         self._stop_evt = threading.Event()
 
     def stop(self) -> None:
@@ -209,7 +215,7 @@ class SunriseRun(threading.Thread):
         last_sent = last_poll = t0
         t_end = None
         last_pct = -1
-        misses = 0
+        misses = live_checks = 0
         while not self._stop_evt.is_set():
             now = time.monotonic()
             p = min(1.0, spec.start_progress + (now - t0) * spec.speed / spec.duration_s)
@@ -221,6 +227,9 @@ class SunriseRun(threading.Thread):
                 last_poll = now
                 try:
                     changed = _signature(client.state(timeout=POLL_TIMEOUT_S)) != baseline
+                    if not self.live_confirmed:
+                        self.live_confirmed = bool(client.info(timeout=POLL_TIMEOUT_S).get("live"))
+                        live_checks += 1
                     misses = 0
                 except WledError:
                     misses += 1
@@ -229,6 +238,9 @@ class SunriseRun(threading.Thread):
                     changed = False
                 if changed:
                     return INTERRUPTED
+                if not self.live_confirmed and live_checks >= LIVE_CHECKS:
+                    raise WledNotLive(f"{self.host} isn't receiving the realtime stream (DDP, UDP port {client.ddp_port}); "
+                                      "a firewall between Home Assistant and the device is the usual cause")
                 client.send_frame(frame)
                 last_sent = time.monotonic()
             pct = int(p * 100)

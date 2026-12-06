@@ -84,6 +84,12 @@
       "wake_with_alarm": { "name": "Wake with alarm" }
     }
   },
+  "issues": {
+    "stream_blocked": {
+      "title": "{name} isn't receiving the sunrise",
+      "description": "Home Assistant reaches the WLED device at {host} over HTTP, but the light data never arrives. It travels separately, as DDP on UDP port 4048. Allow UDP 4048 from Home Assistant to the device in your firewall, then press Preview sunrise. This clears after the next sunrise that gets through."
+    }
+  },
   "exceptions": {
     "already_running": { "message": "A sunrise is already running on this light." },
     "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." }
