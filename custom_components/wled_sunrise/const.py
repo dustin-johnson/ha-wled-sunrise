@@ -8,7 +8,7 @@ CONF_WLED_ENTRY = "wled_entry"
 CONF_CALIBRATION = "calibration"
 CONF_LUX = ("lux_red", "lux_green", "lux_blue", "lux_white")
 
-DEFAULT_CALIBRATION = dict(zip(CONF_LUX, DEFAULT_LUX))
+DEFAULT_CALIBRATION = dict(zip(CONF_LUX, DEFAULT_LUX, strict=True))
 
 DEFAULT_DURATION_MIN = 15.0
 DEFAULT_PEAK_PCT = 100.0

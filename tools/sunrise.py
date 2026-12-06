@@ -7,6 +7,7 @@
 Needs only Python 3.10+; Home Assistant is not involved.
 """
 import argparse
+import itertools
 import pathlib
 import sys
 import time
@@ -36,7 +37,8 @@ def describe(renderer, frame):
     seg = renderer.segments[0]
     c = 4 * (seg.start + seg.length // 2)
     e = 4 * seg.start
-    return f"~{estimate_lux(frame, renderer.prm.weights):8.2f} lx  center {tuple(frame[c:c + 4])!s:20} edge {tuple(frame[e:e + 4])}"
+    lux = estimate_lux(frame, renderer.prm.weights)
+    return f"~{lux:8.2f} lx  center {tuple(frame[c:c + 4])!s:20} edge {tuple(frame[e:e + 4])}"
 
 
 def cmd_sim(a):
@@ -82,7 +84,7 @@ def cmd_sim(a):
             if p < 0.5 and f % 10 == 0:
                 for seg in r.segments:
                     row = [fr[4 * (seg.start + i)] for i in range(seg.length)]
-                    tv = sum(abs(x - y) for x, y in zip(row, row[1:]))
+                    tv = sum(abs(x - y) for x, y in itertools.pairwise(row))
                     bumps += (tv - (2 * max(row) - row[0] - row[-1])) / 2
                     bump_samples += 1
             if first_light is None and lx > 0:

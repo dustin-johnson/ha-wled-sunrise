@@ -1,20 +1,20 @@
 """Per-device state: settings and the running sunrise."""
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
+import contextlib
+import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo, format_mac
 
 from .const import (
     CONF_CALIBRATION,
     CONF_LUX,
-    CONF_WLED_ENTRY,
     DEFAULT_CALIBRATION,
     DEFAULT_DURATION_MIN,
     DEFAULT_PEAK_PCT,
@@ -48,16 +48,20 @@ class SunriseController:
 
     @property
     def host(self) -> str | None:
-        wled = self.hass.config_entries.async_get_entry(self.entry.data[CONF_WLED_ENTRY])
-        return wled.data.get(CONF_HOST) if wled else None
+        """The address the WLED integration has for the light with this entry's MAC."""
+        for wled in self.hass.config_entries.async_entries("wled"):
+            if wled.unique_id and format_mac(wled.unique_id) == self.entry.unique_id:
+                return wled.data.get(CONF_HOST)
+        return None
+
+    @staticmethod
+    def stream_blocked_issue(entry: ConfigEntry) -> str:
+        return f"stream_blocked_{entry.entry_id}"
 
     @property
     def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, self.entry.unique_id)},
-            default_manufacturer="WLED",
-            default_name=self.entry.title,
-        )
+        return DeviceInfo(identifiers={(DOMAIN, self.entry.unique_id)}, name=f"{self.entry.title} Sunrise",
+                          entry_type=DeviceEntryType.SERVICE)
 
     @property
     def running(self) -> bool:
@@ -111,10 +115,8 @@ class SunriseController:
             self._run.stop()
 
     def _threadsafe(self, func: Callable, *args) -> None:
-        try:
+        with contextlib.suppress(RuntimeError):  # event loop already closed
             self.hass.loop.call_soon_threadsafe(func, *args)
-        except RuntimeError:
-            pass  # event loop already closed
 
     @callback
     def _on_progress(self, run: Playback, progress: float) -> None:
@@ -132,7 +134,7 @@ class SunriseController:
         if err is not None:
             self.last_error = str(err)
             _LOGGER.warning("%s: sunrise failed: %s", self.entry.title, err)
-        issue_id = f"stream_blocked_{self.entry.entry_id}"
+        issue_id = self.stream_blocked_issue(self.entry)
         if isinstance(err, WledNotLive):
             ir.async_create_issue(
                 self.hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.ERROR,

@@ -31,9 +31,9 @@ is below.
 
 ## Requirements
 
-- Home Assistant 2025.2 or newer.
+- Home Assistant 2025.3 or newer.
 - The light set up in Home Assistant's **WLED** integration. This integration takes the controller's address
-  from it.
+  from it, matching by MAC address.
 - A WLED controller driving an RGBW strip. This was built on WLED 16 with a QuinLED Dig-Quad driving two
   parallel strips. Any WLED version with DDP support (0.13 or newer) should work.
 - In WLED **Config → Sync Interfaces → Realtime**: *Receive UDP realtime* on and *Skip gamma correction* on
@@ -57,15 +57,15 @@ sunrise.
 
 ## Entities
 
-They're added to the WLED device's page.
+Each light gets a device named after it, such as *Bedroom Sunrise*, with these entities:
 
 | Entity | |
 | --- | --- |
-| **Sunrise** (switch) | On while a sunrise is running. Turn on to start one now; turn off to stop it and put the light back as it was. |
-| **Preview sunrise** (button) | The whole sunrise in one minute, a five-second hold, then the light is restored. Use it to check that the setup works. |
-| **Sunrise duration** (number) | Minutes, 1–60. Default 15. Used by the switch, and by the action when it's given no duration. |
-| **Sunrise peak brightness** (number) | Percent of full drive at the end. |
-| **Sunrise progress** (sensor) | Percent while running. Attributes `last_outcome` and `last_error`. |
+| *Bedroom Sunrise* (switch) | On while a sunrise is running. Turn on to start one now; turn off to stop it and put the light back as it was. |
+| **Preview** (button) | The whole sunrise in one minute, a five-second hold, then the light is restored. Use it to check that the setup works. |
+| **Duration** (number) | Minutes, 1–60. Default 15. Used by the switch, and by the action when it's given no duration. |
+| **Peak brightness** (number) | Percent of full drive at the end. |
+| **Progress** (sensor) | Percent while running. Attributes `last_outcome` and `last_error`. |
 
 The settings are restored after a restart. A sunrise that's running when Home Assistant stops is stopped, and
 the light is put back as it was.
@@ -84,7 +84,7 @@ the light is put back as it was.
 action: wled_sunrise.start
 data:
   config_entry_id: 0123456789abcdef  # pick it in the UI
-  duration: 20   # minutes; optional, defaults to the Sunrise duration entity
+  duration: 20   # minutes; optional, defaults to the Duration entity
   peak: 80       # percent; optional
 ```
 
@@ -178,15 +178,7 @@ needs only Python 3.10 or newer.
 | The end of the sunrise looks too white or too cold | Auto-white is on in LED Preferences. |
 | The start steps visibly | *Skip gamma correction* is off in Sync Interfaces. |
 | The sunrise stops after a few seconds | Something else changed the light, such as an automation, or another realtime source took over. Check `last_outcome`. |
-| The entry fails to load after the light was removed from the WLED integration | Add the light to the WLED integration again, then remove and re-add WLED Sunrise. |
-
-## Upgrading from 0.1
-
-0.2 moved alarm timing out of the integration and into an automation, as shown above. Existing entries are
-migrated on the first start: the alarm options and the *Wake with alarm*, *Sunrise finish after alarm*, *Next
-sunrise* and *Clock alarm* entities are removed. An entry that was set up with a host is linked to the light with
-the same MAC address in the WLED integration; if there isn't one, set it up there, then remove and re-add WLED
-Sunrise.
+| WLED Sunrise fails to load | The light isn't in the WLED integration. Add it there, then reload WLED Sunrise. It finds the light by MAC address, so re-adding the WLED entry is fine. |
 
 ## License
 

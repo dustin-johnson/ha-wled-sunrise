@@ -12,7 +12,7 @@ sys.modules.setdefault("wled_sunrise", _pkg)
 
 @pytest.fixture
 def auto_enable_custom_integrations(enable_custom_integrations):
-    yield
+    return
 
 
 try:
@@ -20,4 +20,4 @@ try:
 except ImportError:
     @pytest.fixture
     def socket_enabled():
-        yield
+        return

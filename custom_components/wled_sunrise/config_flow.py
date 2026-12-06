@@ -27,7 +27,6 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 2
 
     def __init__(self) -> None:
-        self._data: dict[str, Any] = {}
         self._title = ""
         self._warnings: list[str] = []
 
@@ -45,8 +44,8 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
             wled_id = user_input[CONF_WLED_ENTRY]
             wled = self.hass.config_entries.async_get_entry(wled_id)
             try:
-                if wled is None or not wled.data.get(CONF_HOST):
-                    raise WledError("no address for that WLED entry")
+                if wled is None or not wled.unique_id or not wled.data.get(CONF_HOST):
+                    raise WledError("that WLED entry has no address or MAC")
                 info, _, warnings = await self.hass.async_add_executor_job(probe, WledClient(wled.data[CONF_HOST]))
             except WledUnsupported as err:
                 errors["base"] = "unsupported"
@@ -54,10 +53,9 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
             except WledError:
                 errors["base"] = "cannot_connect"
             else:
-                await self.async_set_unique_id(format_mac(info["mac"]))
-                self._abort_if_unique_id_configured(updates={CONF_WLED_ENTRY: wled_id})
+                await self.async_set_unique_id(format_mac(wled.unique_id))
+                self._abort_if_unique_id_configured()
                 self._title = info.get("name") or wled.title
-                self._data = {CONF_WLED_ENTRY: wled_id}
                 if warnings:
                     self._warnings = warnings
                     return await self.async_step_warnings()
@@ -82,8 +80,7 @@ class WledSunriseConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _create(self) -> ConfigFlowResult:
-        return self.async_create_entry(title=self._title, data=self._data,
-                                       options={CONF_CALIBRATION: DEFAULT_CALIBRATION})
+        return self.async_create_entry(title=self._title, data={}, options={CONF_CALIBRATION: DEFAULT_CALIBRATION})
 
 
 class WledSunriseOptionsFlow(OptionsFlow):

@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 
 from wled_sunrise.model import KEYFRAME_SETS, Params, Renderer, Segment, brightness, ease_out, estimate_lux
@@ -22,7 +24,7 @@ def test_never_dims(dither, palette):
     prev = None
     for fr in frames(Renderer(Params(dither=dither, palette=palette), TWIN), 800):
         if prev is not None:
-            assert all(a >= b for a, b in zip(fr, prev))
+            assert all(a >= b for a, b in zip(fr, prev, strict=True))
         prev = fr
 
 
@@ -47,14 +49,14 @@ def test_gaps_stay_black():
 
 
 def test_no_segments():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no segments"):
         Renderer(Params(), [Segment(0, 0)])
 
 
 def test_curves():
     assert ease_out(0, 0.08) == 0 and ease_out(1, 0.08) == 1 and ease_out(0.5, 0.08) == 0.5
     xs = [ease_out(i / 1000, 0.08) for i in range(1001)]
-    assert all(b >= a for a, b in zip(xs, xs[1:]))
+    assert all(b >= a for a, b in itertools.pairwise(xs))
     assert brightness(0, 6) == 0 and brightness(1, 6) == pytest.approx(1)
 
 
@@ -62,5 +64,5 @@ def test_lux_rises_smoothly():
     r = Renderer(Params(), TWIN)
     lux = [estimate_lux(fr) for fr in frames(r, 15 * 60 * 30 // 10)]
     assert lux[-1] == pytest.approx(sum(Params().weights))
-    worst = max((b - a) / a for a, b in zip(lux, lux[1:]) if a > 0.5)
+    worst = max((b - a) / a for a, b in itertools.pairwise(lux) if a > 0.5)
     assert worst < 0.05

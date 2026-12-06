@@ -1,12 +1,13 @@
 """Plays one animation on a WLED device over DDP, then hands the light back. Stdlib only; each playback is a thread."""
 from __future__ import annotations
 
+from collections.abc import Callable
+import contextlib
+from dataclasses import dataclass
 import json
 import logging
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Protocol
 
 from .model import Segment
@@ -25,7 +26,7 @@ COMPLETED, STOPPED, INTERRUPTED, ERROR = "completed", "stopped", "interrupted", 
 
 
 class Animation(Protocol):
-    final_color: tuple[int, int, int, int] | None  # solid RGBW the last frame shows, kept as a WLED color; None restores
+    final_color: tuple[int, int, int, int] | None  # solid RGBW of frame(1.0), kept at the end; None restores
 
     def frame(self, p: float) -> bytes:
         """RGBW bytes for pixels 0..n-1 at progress p (0..1)."""
@@ -100,10 +101,8 @@ class Playback(threading.Thread):
         except Exception as err:  # noqa: BLE001 - any failure ends the playback and is reported to the caller
             self.outcome, self.error = ERROR, err
             if self.saved_state is not None:
-                try:
+                with contextlib.suppress(WledError):
                     self._restore(client)
-                except WledError:
-                    pass
         finally:
             client.close()
             if self.on_done:
@@ -146,8 +145,9 @@ class Playback(threading.Thread):
                 if changed:
                     return INTERRUPTED
                 if not self.live_confirmed and live_checks >= LIVE_CHECKS:
-                    raise WledNotLive(f"{self.host} isn't receiving the realtime stream (DDP, UDP port {client.ddp_port}); "
-                                      "a firewall between Home Assistant and the device is the usual cause")
+                    raise WledNotLive(
+                        f"{self.host} isn't receiving the realtime stream (DDP, UDP port {client.ddp_port}); "
+                        "a firewall between Home Assistant and the device is the usual cause")
                 client.send_frame(frame)
                 last_sent = time.monotonic()
             pct = int(p * 100)

@@ -1,9 +1,9 @@
 import copy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -13,11 +13,12 @@ from wled_sunrise.player import COMPLETED, INTERRUPTED, STOPPED, Playback, RunSp
 from wled_sunrise.wled import WledClient, WledError, WledNotLive, gamma_table
 
 INFO = {"name": "Test", "mac": "aabbccddeeff", "live": True, "leds": {"count": 8, "lc": 3, "rgbw": True}}
+OFF = [0, 0, 0, 0]
 STATE = {
     "on": False, "bri": 77, "ps": -1, "lor": 0, "nl": {"on": False},
     "seg": [
-        {"id": 0, "start": 0, "stop": 4, "on": True, "bri": 255, "fx": 9, "col": [[9, 8, 7, 6], [0, 0, 0, 0], [0, 0, 0, 0]]},
-        {"id": 1, "start": 4, "stop": 8, "on": True, "bri": 200, "fx": 9, "col": [[1, 2, 3, 4], [0, 0, 0, 0], [0, 0, 0, 0]]},
+        {"id": 0, "start": 0, "stop": 4, "on": True, "bri": 255, "fx": 9, "col": [[9, 8, 7, 6], OFF, OFF]},
+        {"id": 1, "start": 4, "stop": 8, "on": True, "bri": 200, "fx": 9, "col": [[1, 2, 3, 4], OFF, OFF]},
     ],
 }
 
@@ -95,8 +96,8 @@ def wled(socket_enabled):
     fake.close()
 
 
-def sunrise(prm=Params()):
-    return lambda segments: Renderer(prm, segments)
+def sunrise(prm=None):
+    return lambda segments: Renderer(prm or Params(), segments)
 
 
 class Ramp:
@@ -187,7 +188,8 @@ def test_stream_never_arrives(wled, monkeypatch):
 
 
 def test_unreachable(socket_enabled):
-    r = Playback("127.0.0.1", sunrise(), RunSpec(duration_s=1), client=WledClient("127.0.0.1", http_port=9, timeout=0.5))
+    client = WledClient("127.0.0.1", http_port=9, timeout=0.5)
+    r = Playback("127.0.0.1", sunrise(), RunSpec(duration_s=1), client=client)
     r.start()
     r.join(5)
     assert r.outcome == "error" and isinstance(r.error, WledError)

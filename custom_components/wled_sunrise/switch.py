@@ -21,6 +21,8 @@ async def async_setup_entry(
 class SunriseSwitch(SunriseEntity, SwitchEntity):
     """On while a sunrise is running. Turning it off restores the light as it was before the sunrise."""
 
+    _attr_name = None  # the device: "<light> Sunrise"
+
     @property
     def is_on(self) -> bool:
         return self.controller.running

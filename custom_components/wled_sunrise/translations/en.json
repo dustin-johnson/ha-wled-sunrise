@@ -45,15 +45,15 @@
   },
   "entity": {
     "button": {
-      "preview": { "name": "Preview sunrise" }
+      "preview": { "name": "Preview" }
     },
     "number": {
-      "duration": { "name": "Sunrise duration" },
-      "peak": { "name": "Sunrise peak brightness" }
+      "duration": { "name": "Duration" },
+      "peak": { "name": "Peak brightness" }
     },
     "sensor": {
       "progress": {
-        "name": "Sunrise progress",
+        "name": "Progress",
         "state_attributes": {
           "last_outcome": { "name": "Last outcome" },
           "last_error": { "name": "Last error" }
@@ -67,13 +67,13 @@
   "issues": {
     "stream_blocked": {
       "title": "{name} isn't receiving the sunrise",
-      "description": "Home Assistant reaches the WLED device at {host} over HTTP, but the light data never arrives. It travels separately, as DDP on UDP port 4048. Allow UDP 4048 from Home Assistant to the device in your firewall, then press Preview sunrise. This clears after the next sunrise that gets through."
+      "description": "Home Assistant reaches the WLED device at {host} over HTTP, but the light data never arrives. It travels separately, as DDP on UDP port 4048. Allow UDP 4048 from Home Assistant to the device in your firewall, then press Preview on the sunrise device. This clears after the next sunrise that gets through."
     }
   },
   "exceptions": {
     "already_running": { "message": "A sunrise is already running on this light." },
     "not_loaded": { "message": "That WLED Sunrise entry isn't loaded." },
-    "wled_missing": { "message": "The WLED device this sunrise uses is no longer in the WLED integration. Remove this entry and add it again." }
+    "wled_missing": { "message": "This light isn't in the WLED integration. Add it there, then reload WLED Sunrise." }
   },
   "services": {
     "start": {
@@ -81,8 +81,8 @@
       "description": "Starts a sunrise now. The light stays at the final color when it ends.",
       "fields": {
         "config_entry_id": { "name": "Light", "description": "The WLED Sunrise entry to run." },
-        "duration": { "name": "Duration", "description": "Minutes. Defaults to the Sunrise duration setting." },
-        "peak": { "name": "Peak brightness", "description": "Percent. Defaults to the Sunrise peak brightness setting." }
+        "duration": { "name": "Duration", "description": "Minutes. Defaults to the sunrise device's Duration." },
+        "peak": { "name": "Peak brightness", "description": "Percent. Defaults to the sunrise device's Peak brightness." }
       }
     },
     "stop": {

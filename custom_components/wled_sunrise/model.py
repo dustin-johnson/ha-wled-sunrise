@@ -4,8 +4,9 @@ Pure Python with no dependencies, so the CLI in tools/ and the tests run it with
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
+import itertools
+import math
 
 R2_A1 = 0.7548776662466927  # R2 low-discrepancy sequence
 R2_A2 = 0.5698402909980532
@@ -72,10 +73,10 @@ def brightness(e: float, k: float) -> float:
 
 
 def mix_ratio(e: float, kf) -> tuple[float, ...]:
-    for (e0, r0), (e1, r1) in zip(kf, kf[1:]):
+    for (e0, r0), (e1, r1) in itertools.pairwise(kf):
         if e <= e1:
             t = 0.0 if e1 == e0 else (e - e0) / (e1 - e0)
-            return tuple(a + (b - a) * t for a, b in zip(r0, r1))
+            return tuple(a + (b - a) * t for a, b in zip(r0, r1, strict=True))
     return kf[-1][1]
 
 
@@ -83,13 +84,13 @@ def build_lut(prm: Params) -> list[list[float]]:
     """Per-channel drive (0..1) vs sun elevation, luminance-normalized and forced non-decreasing."""
     kf = KEYFRAME_SETS[prm.palette]
     w = [x / max(prm.weights) for x in prm.weights]
-    y_end = sum(r * wc for r, wc in zip(kf[-1][1], w))
+    y_end = sum(r * wc for r, wc in zip(kf[-1][1], w, strict=True))
     lut = [[0.0] * prm.lut_size for _ in range(4)]
     best = [0.0] * 4
     for j in range(prm.lut_size):
         e = j / (prm.lut_size - 1)
         ratio = mix_ratio(e, kf)
-        y_mix = sum(r * wc for r, wc in zip(ratio, w))
+        y_mix = sum(r * wc for r, wc in zip(ratio, w, strict=True))
         y = y_end * brightness(e, prm.curve)
         for c in range(4):
             d = min(1.0, ratio[c] * y / y_mix) if y_mix > 0 else 0.0
@@ -154,7 +155,7 @@ class Renderer:
         n1 = self.prm.lut_size - 1
         scale = float(self.peak_code)
         lut = self.lut
-        for seg, lag, theta in zip(self.segments, self.lag, self.theta):
+        for seg, lag, theta in zip(self.segments, self.lag, self.theta, strict=True):
             k = 4 * seg.start
             for i in range(seg.length):
                 e = P ** lag[i] if P > 0.0 else 0.0
