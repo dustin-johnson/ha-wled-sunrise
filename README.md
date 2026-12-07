@@ -128,14 +128,14 @@ template:
           {% set kept = as_datetime(this.state, none) %}
           {% set kept = kept if kept is not none and kept > now() else none %}
           {% if when is none %}{{ none }}
-          {% elif package is none or package in clocks %}{{ when.isoformat() }}
+          {% elif package in clocks %}{{ when.isoformat() }}
           {% elif kept is not none and when <= kept %}{{ kept.isoformat() }}
           {% else %}{{ none }}
           {% endif %}
 ```
 
 Then an automation that starts the sunrise so it peaks as the alarm rings. Keep the offset and the duration
-equal:
+equal. The light-off condition stops a second alarm from restarting a finished sunrise:
 
 ```yaml
 alias: Sunrise before the alarm
@@ -148,6 +148,9 @@ conditions:
   - condition: state
     entity_id: person.you
     state: home
+  - condition: state
+    entity_id: light.bedroom
+    state: "off"
 actions:
   - action: wled_sunrise.start
     target:
