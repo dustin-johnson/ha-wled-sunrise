@@ -1,6 +1,7 @@
 {
   "domain": "wled_sunrise",
   "name": "WLED Sunrise",
+  "categories": ["lighting.led_strips_controllers"],
   "codeowners": ["@dustin-johnson"],
   "config_flow": true,
   "dependencies": [],
@@ -9,5 +10,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/dustin-johnson/ha-wled-sunrise/issues",
   "requirements": [],
-  "version": "0.4.0"
+  "version": "0.4.1"
 }
