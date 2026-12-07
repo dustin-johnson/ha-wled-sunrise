@@ -31,6 +31,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.setup import async_setup_component
 
 INFO = {
     "name": "Bedroom",
@@ -204,6 +205,32 @@ async def test_flow(hass: HomeAssistant, probe: AsyncMock) -> None:
     assert result["result"].unique_id == UNIQUE_ID
 
 
+async def test_flow_form_as_the_frontend_gets_it(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """The form lists the WLED lights not yet set up, by device name, in a select."""
+    await setup_entry(hass)
+    kitchen = add_wled(hass, unique_id="112233445566")
+    devices = dr.async_get(hass)
+    [device] = dr.async_entries_for_config_entry(devices, kitchen.entry_id)
+    devices.async_update_device(device.id, name_by_user="Kitchen cabinet")
+    hall = MockConfigEntry(
+        domain="wled", unique_id="665544332211", title="Hall", data={"host": HOST}
+    )
+    hall.add_to_hass(hass)
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_client()
+    response = await client.post(
+        "/api/config/config_entries/flow", json={"handler": DOMAIN}
+    )
+    [field] = (await response.json())["data_schema"]
+    assert field["name"] == "wled_entry" and field["required"]
+    assert field["selector"]["select"]["options"] == [
+        {"value": hall.entry_id, "label": "Hall"},
+        {"value": kitchen.entry_id, "label": "Kitchen cabinet"},
+    ]
+
+
 async def test_flow_needs_the_wled_integration(hass: HomeAssistant) -> None:
     """Without a WLED light there's nothing to pick."""
     result = await hass.config_entries.flow.async_init(
@@ -214,13 +241,14 @@ async def test_flow_needs_the_wled_integration(hass: HomeAssistant) -> None:
 
 async def test_flow_wled_entry_gone(hass: HomeAssistant) -> None:
     """A WLED entry deleted while the form is open can't be reached."""
-    add_wled(hass)
+    wled = add_wled(hass)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"wled_entry": "deleted"}
-    )
+    with patch.object(hass.config_entries, "async_get_entry", return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"wled_entry": wled.entry_id}
+        )
     assert result["errors"] == {"base": "cannot_connect"}
 
 
@@ -255,13 +283,24 @@ async def test_flow_errors(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_flow_already_configured(hass: HomeAssistant) -> None:
-    """Each light is set up once."""
+async def test_flow_all_configured(hass: HomeAssistant) -> None:
+    """With every light set up, there's nothing to pick."""
     await setup_entry(hass)
-    [wled] = hass.config_entries.async_entries("wled")
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert (
+        result["type"] is FlowResultType.ABORT and result["reason"] == "all_configured"
+    )
+
+
+async def test_flow_already_configured(hass: HomeAssistant) -> None:
+    """A light set up elsewhere while the form is open is set up once."""
+    wled = add_wled(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    sunrise_entry(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"wled_entry": wled.entry_id}
     )

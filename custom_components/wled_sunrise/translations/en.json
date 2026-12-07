@@ -18,6 +18,7 @@
       "realtime_off": "Turn on Receive UDP realtime in WLED's Config → Sync Interfaces, then try again."
     },
     "abort": {
+      "all_configured": "Every light in the WLED integration is already set up.",
       "already_configured": "This WLED device is already set up.",
       "no_wled": "Set up the light in the WLED integration first."
     }
