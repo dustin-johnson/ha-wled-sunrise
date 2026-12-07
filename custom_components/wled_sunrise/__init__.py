@@ -2,11 +2,7 @@
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import (
-    config_validation as cv,
-    device_registry as dr,
-    issue_registry as ir,
-)
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
@@ -34,13 +30,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SunriseConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: SunriseConfigEntry) -> None:
     """Unload; the running sunrise is cancelled with the entry, which restores the light."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_config_entry_device(
-    hass: HomeAssistant, entry: SunriseConfigEntry, device: dr.DeviceEntry
-) -> bool:
-    """Allow deleting any device but the current one."""
-    return (DOMAIN, entry.unique_id) not in device.identifiers
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SunriseConfigEntry) -> None:

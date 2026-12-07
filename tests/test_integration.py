@@ -10,7 +10,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.wled_sunrise import async_remove_config_entry_device
 from custom_components.wled_sunrise.const import DEFAULT_CALIBRATION, DOMAIN
 from custom_components.wled_sunrise.model import Params, Segment
 from custom_components.wled_sunrise.player import Outcome, RunSpec
@@ -356,16 +355,12 @@ async def test_entities_and_device(
     assert outcome.attributes["options"] == list(Outcome)
 
 
-async def test_only_stale_devices_can_be_deleted(hass: HomeAssistant) -> None:
-    """The current device stays; any other of the entry's devices can go."""
+async def test_device_goes_with_the_entry(hass: HomeAssistant) -> None:
+    """The device isn't deletable on its own; deleting the entry deletes it."""
     entry = await setup_entry(hass)
-    devices = dr.async_get(hass)
-    [current] = dr.async_entries_for_config_entry(devices, entry.entry_id)
-    stale = devices.async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "old")}
-    )
-    assert await async_remove_config_entry_device(hass, entry, stale)
-    assert not await async_remove_config_entry_device(hass, entry, current)
+    assert not entry.supports_remove_device
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
 
 
 async def test_switch_and_settings(hass: HomeAssistant, runs: list[FakeRun]) -> None:
