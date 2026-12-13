@@ -65,7 +65,7 @@ Each light gets a device named after it, such as *Bedroom Sunrise*, with these e
 | *Bedroom Sunrise* (switch) | On while a sunrise is running. Turn on to start one now; turn off to stop it and put the light back as it was. |
 | **Preview** (button) | The whole sunrise in one minute, a five-second hold, then the light is restored. Use it to check that the setup works. |
 | **Duration** (number) | Minutes, 1–60. Default 15. Used by the switch, and by the action when it's given no duration. |
-| **Peak brightness** (number) | Percent of full drive at the end. |
+| **Peak brightness** (number) | Percent of full drive at the end, 1–100. Default 80. |
 | **Progress** (sensor) | Percent while running. |
 | **Last outcome** (diagnostic sensor) | How the last sunrise ended: completed, stopped, interrupted or error. Errors are logged. |
 

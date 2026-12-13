@@ -51,7 +51,7 @@ ENTITIES = {  # entity_id: unique_id key, name, initial state
     "number.bedroom_sunrise_peak_brightness": (
         "peak",
         "Bedroom Sunrise Peak brightness",
-        "100.0",
+        "80.0",
     ),
     PROGRESS: ("progress", "Bedroom Sunrise Progress", "unknown"),
     OUTCOME: ("last_outcome", "Bedroom Sunrise Last outcome", "unknown"),
@@ -371,7 +371,7 @@ async def test_switch_and_settings(hass: HomeAssistant, runs: list[FakeRun]) -> 
     [run] = runs
     assert run.client.host == HOST
     assert run.spec == RunSpec(duration_s=20 * 60)
-    assert run.params.peak == 1.0 and run.params.weights == tuple(
+    assert run.params.peak == 0.8 and run.params.weights == tuple(
         DEFAULT_CALIBRATION.values()
     )
     assert state(hass, SWITCH) == "on" and state(hass, PROGRESS) == "0.0"
@@ -395,7 +395,7 @@ async def test_start_action(hass: HomeAssistant, runs: list[FakeRun]) -> None:
     await end(hass, runs[-1], Outcome.COMPLETED)
     assert state(hass, OUTCOME) == "completed"
     await call(hass, DOMAIN, "start", SWITCH)
-    assert runs[-1].spec.duration_s == 15 * 60 and runs[-1].params.peak == 1.0
+    assert runs[-1].spec.duration_s == 15 * 60 and runs[-1].params.peak == 0.8
 
 
 async def test_preview(hass: HomeAssistant, runs: list[FakeRun]) -> None:
@@ -549,7 +549,7 @@ async def test_diagnostics(
     )
     assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {
         "options": {"calibration": DEFAULT_CALIBRATION},
-        "settings": {"duration_min": 15.0, "peak_pct": 100.0},
+        "settings": {"duration_min": 15.0, "peak_pct": 80.0},
         "state": {"progress": None, "last_outcome": None},
         "running": False,
         "last_error": None,
