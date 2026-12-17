@@ -17,6 +17,7 @@ POLL_TIMEOUT_S = 1.0
 MAX_POLL_MISSES = 30  # about a minute of an unreachable device ends the playback
 LIVE_CHECKS = 3  # polls without WLED entering live mode before giving up (~6 s)
 RESTORE_TIMEOUT_S = 3.0  # when cancelled, e.g. while Home Assistant stops
+SETTLE_S = 0.2  # time for WLED to show the last frame, or to draw a new state
 BLACK = [0, 0, 0, 0]
 
 
@@ -120,6 +121,7 @@ class Playback:
                     "on": True,
                     "bri": 255,
                     "tt": 0,
+                    "lor": 0,
                     "seg": [
                         {
                             "id": i,
@@ -141,12 +143,10 @@ class Playback:
                 and final is not None
             ):
                 col = [color_input_for(c, self.gamma) for c in final]
-                await client.post(
+                await self._hand_over(
                     {
                         "on": True,
                         "bri": 255,
-                        "tt": 0,
-                        "live": False,
                         "seg": [
                             {"id": i, "fx": 0, "col": [col, BLACK, BLACK]} for i in ids
                         ],
@@ -168,10 +168,15 @@ class Playback:
 
     async def _restore(self) -> None:
         assert self._saved is not None
-        s = self._saved
-        await self.client.post(
-            {"on": s["on"], "bri": s["bri"], "tt": 0, "live": False, "seg": s["seg"]}
-        )
+        await self._hand_over(self._saved)
+
+    async def _hand_over(self, state: Json) -> None:
+        """Have WLED draw `state` over the stream, then leave live mode, which shows what it last drew."""
+        await asyncio.sleep(SETTLE_S)
+        await self.client.post({**state, "tt": 0, "lor": 1})
+        await asyncio.sleep(SETTLE_S)
+        with contextlib.suppress(WledError):  # the realtime timeout ends it too
+            await self.client.post({"lor": 0, "live": False})
 
     async def _stream(self, animation: Animation, baseline: tuple[Any, ...]) -> Outcome:
         client, spec = self.client, self.spec

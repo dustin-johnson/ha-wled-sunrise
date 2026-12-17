@@ -46,16 +46,43 @@ async def test_completes_and_hands_off(wled: FakeWled) -> None:
     run = playback(wled, RunSpec(duration_s=0.3, fps=50), on_progress=progress.append)
     assert await run.run() is Outcome.COMPLETED
     assert progress[0] < 0.01 and progress[-1] == 1.0
-    first, last = wled.posts[0], wled.posts[-1]
+    first, last = wled.posts[0], wled.posts[-2]
     assert first["bri"] == 255 and all(
         s["col"][0] == [0, 0, 0, 0] for s in first["seg"]
     )
-    assert last["live"] is False and all(s["col"][0] == [255] * 4 for s in last["seg"])
+    assert all(s["col"][0] == [255] * 4 for s in last["seg"])
     await asyncio.sleep(0.05)
     header, data = wled.packets[-1][:10], wled.packets[-1][10:]
     assert header[0] == 0x41 and header[2] == 0x1B and header[3] == 1
     assert int.from_bytes(header[4:8]) == 0 and int.from_bytes(header[8:10]) == 32
     assert data == bytes([255] * 32)
+
+
+async def test_hands_off_without_a_flicker(wled: FakeWled) -> None:
+    """The light never gets dimmer, not even for the frame where WLED takes over."""
+    run = playback(wled, RunSpec(duration_s=0.3, fps=50))
+    assert await run.run() is Outcome.COMPLETED
+    await asyncio.sleep(0.1)
+    assert not wled.live and wled.shown[-1] == [[255] * 4] * 8
+    levels = [sum(map(sum, picture)) for picture in wled.shown]
+    assert levels == sorted(levels)
+
+
+async def test_keeps_the_final_color_when_leaving_live_mode_fails(
+    wled: FakeWled, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WLED times out of live mode by itself, so the light isn't restored."""
+    run = playback(wled, RunSpec(duration_s=0.2, fps=50))
+    post = run.client.post
+
+    async def flaky(body: dict[str, Any]) -> None:
+        if "live" in body:
+            raise WledError
+        await post(body)
+
+    monkeypatch.setattr(run.client, "post", flaky)
+    assert await run.run() is Outcome.COMPLETED
+    assert all(s["col"][0] == [255] * 4 for s in wled.posts[-1]["seg"])
 
 
 async def test_partial_peak_hands_off_through_gamma(wled: FakeWled) -> None:
@@ -70,7 +97,7 @@ async def test_partial_peak_hands_off_through_gamma(wled: FakeWled) -> None:
     table = gamma_table({})
     assert table is not None
     assert (
-        abs(table[wled.posts[-1]["seg"][0]["col"][0][0]] - 128) <= 1
+        abs(table[wled.posts[-2]["seg"][0]["col"][0][0]] - 128) <= 1
     )  # gamma 2.2 skips some codes this high
 
 
@@ -80,7 +107,7 @@ async def test_no_final_color_restores(wled: FakeWled) -> None:
         await playback(wled, RunSpec(duration_s=0.2, fps=50), Ramp).run()
         is Outcome.COMPLETED
     )
-    assert wled.posts[-1]["seg"] == STATE["seg"] and wled.posts[-1]["on"] is False
+    assert wled.posts[-2]["seg"] == STATE["seg"] and wled.posts[-2]["on"] is False
 
 
 async def test_stop_restores(wled: FakeWled) -> None:
@@ -90,8 +117,8 @@ async def test_stop_restores(wled: FakeWled) -> None:
     await asyncio.sleep(0.3)
     run.stop()
     assert await task is Outcome.STOPPED
-    last = wled.posts[-1]
-    assert last["on"] is False and last["bri"] == 77 and last["live"] is False
+    last = wled.posts[-2]
+    assert last["on"] is False and last["bri"] == 77 and not wled.live
     assert last["seg"] == STATE["seg"]
 
 
@@ -102,7 +129,7 @@ async def test_cancel_restores(wled: FakeWled) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert wled.posts[-1]["seg"] == STATE["seg"] and wled.posts[-1]["live"] is False
+    assert wled.posts[-2]["seg"] == STATE["seg"] and not wled.live
 
 
 async def test_hold_then_restore(wled: FakeWled) -> None:
@@ -111,7 +138,7 @@ async def test_hold_then_restore(wled: FakeWled) -> None:
         await playback(wled, RunSpec(duration_s=0.2, hold_s=0.3, fps=50)).run()
         is Outcome.COMPLETED
     )
-    assert wled.posts[-1]["seg"] == STATE["seg"]
+    assert wled.posts[-2]["seg"] == STATE["seg"]
 
 
 async def test_someone_else_changes_the_light(
@@ -138,7 +165,8 @@ async def test_stream_never_arrives(
     with pytest.raises(WledNotLive):
         await run.run()
     assert not run.live_confirmed
-    assert wled.posts[-1]["seg"] == STATE["seg"] and wled.posts[-1]["on"] is False
+    assert wled.posts[-2]["seg"] == STATE["seg"] and wled.posts[-2]["on"] is False
+    assert wled.state["lor"] == 0
 
 
 async def test_device_goes_away(
